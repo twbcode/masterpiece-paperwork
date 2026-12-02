@@ -108,6 +108,7 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .check { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
 .check input { width: 18px; height: 18px; margin: 3px 0 0; accent-color: var(--accent); flex: none; }
 .check b { display: block; font-weight: 600; }
+.field input[readonly] { background: var(--bg); border-style: dashed; cursor: default; }
 .two-page { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg, transparent); }
 .two-page:has(input:disabled) { cursor: default; opacity: .85; }
 details.more > summary { cursor: pointer; font-weight: 600; color: var(--accent); font-size: 15px; list-style: none; display: inline-flex; gap: 6px; align-items: center; }
@@ -321,7 +322,7 @@ dialog .row { justify-content: flex-end; margin-top: 6px; }
 (() => {
 "use strict";
 /* ================================================================ basics */
-const APP_VERSION = "1.2.0";
+const APP_VERSION = "1.3.0";
 const ROOT_NAME = "Masterpiece Paperwork";
 const JOB_FILE = "job details.json";
 const OLDER = "Older versions";
@@ -374,6 +375,7 @@ self.onmessage = async (e) => {
       py.FS.mkdirTree("/usr/share/fonts/truetype/dejavu"); py.FS.mkdirTree("/usr/share/fonts/truetype/crosextra");
       py.FS.writeFile("/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed.ttf", await get(m.base + "fonts/DejaVuSansCondensed.ttf"));
       py.FS.writeFile("/usr/share/fonts/truetype/crosextra/Carlito-Regular.ttf", await get(m.base + "fonts/Carlito-Regular.ttf"));
+      py.FS.writeFile("/usr/share/fonts/truetype/crosextra/Carlito-Bold.ttf", await get(m.base + "fonts/Carlito-Bold.ttf"));
       py.FS.mkdirTree("/mpc/scripts"); py.FS.mkdirTree("/mpc/forms");
       for (const s of m.scripts) py.FS.writeFile("/mpc/scripts/" + s, await get(m.base + "scripts/" + s + ".txt"));
       for (const f of m.forms) py.FS.writeFile("/mpc/forms/" + f, await get(m.base + "templates/" + f));
@@ -1147,6 +1149,29 @@ function countUp(start, k) {                         // "00531851" + 2 -> "00531
   const n = (BigInt(t) + BigInt(k)).toString();
   return n.length < t.length ? "0".repeat(t.length - n.length) + n : n;
 }
+/* ---------- automatic Customer # and Order # */
+/* A new customer gets the next number from 00900001 up (8 digits, like the older ones); a customer already
+   in the jobs keeps their number. Every sales contract gets the next Order # after the highest one so far. */
+const CUST_START = "00900001";
+const numsOf = (key, skip) => JOBS.filter(j => !skip || j.id !== skip.id).map(j => j.contract || j.invoice).filter(Boolean).map(n => digitsOnly(n[key])).filter(Boolean);
+function nextCustomerNo(extra) {
+  let best = null;
+  for (const v of numsOf("customer_no").concat(extra || [])) { const d = digitsOnly(v); if (d && d.length <= 8 && BigInt(d) >= BigInt(CUST_START) && (!best || BigInt(d) > BigInt(best))) best = d; }
+  return best ? countUp(best.padStart(8, "0"), 1) : CUST_START;
+}
+function nextOrderNo(extra) {
+  let best = null;
+  for (const v of numsOf("order_no").concat(extra || [])) { const d = digitsOnly(v); if (d && (!best || BigInt(d) > BigInt(best))) best = d; }
+  return best ? countUp(best, 1) : "";
+}
+const normName = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+const normAddr = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+/* the same customer in another job (same name, and the same address when both have one) with a Customer # */
+function sameCustomerJob(name, address, skip) {
+  const n = normName(name), a = normAddr(address); if (!n) return null;
+  return JOBS.find(j => j !== skip && (!skip || j.id !== skip.id) && normName(j.name) === n && (!a || !normAddr(j.address) || normAddr(j.address) === a)
+    && digitsOnly((j.contract || j.invoice || {}).customer_no)) || null;
+}
 const centsOf = (v) => { const c = parseMoney(v); return c === null || isNaN(c) ? null : c; };
 const sameLast = (a, b) => lastNameOf(a || "", true).toLowerCase() === lastNameOf(b || "", true).toLowerCase();
 /* a job that's already here with the same Customer # and Order # (and the same last name) */
@@ -1170,10 +1195,11 @@ function rowChecks(r) {
   if (t !== "hand" && (t !== "typed" || B.makeContracts)) {
     for (const [key, label] of [["cust", "Customer #"], ["order", "Order #"]]) {
       const v = digitsOnly(r[key]); if (!v) continue;
-      const twin = others.find(x => digitsOnly(x[key]) === v);
+      const sameCust = (nm) => key === "cust" && normName(nm) === normName(r.name);   // a repeat customer keeps their number
+      const twin = others.find(x => digitsOnly(x[key]) === v && !sameCust(x.name));
       if (twin) w.push("Same " + label + " as " + (twin.name || "another file") + " in this upload.");
       else {
-        const j = JOBS.find(j => { const n = j.contract || j.invoice; return n && digitsOnly(n[key === "cust" ? "customer_no" : "order_no"]) === v && !(r.match && r.match.id === j.id); });
+        const j = JOBS.find(j => { const n = j.contract || j.invoice; return n && digitsOnly(n[key === "cust" ? "customer_no" : "order_no"]) === v && !(r.match && r.match.id === j.id) && !sameCust(j.name); });
         if (j) w.push("Same " + label + " as " + j.name + ", already in your jobs.");
       }
       // a number with more or fewer digits than the others (an extra digit typed by mistake)
@@ -1187,6 +1213,21 @@ function rowChecks(r) {
     }
   }
   return w;
+}
+/* typed estimates with contracts: number them like the Make the sales contract step does */
+function bulkAutoNumbers() {
+  if (!B || B.type !== "typed" || !B.makeContracts) return;
+  const custs = B.rows.map(r => r.cust).filter(Boolean), orders = B.rows.map(r => r.order).filter(Boolean);
+  for (const r of B.rows) {
+    if (r.status !== "ready") continue;
+    if (!r.cust) {
+      const tw = sameCustomerJob(r.name, r.h && r.h.fields && r.h.fields.address);
+      const row = B.rows.find(x => x !== r && x.cust && normName(x.name) === normName(r.name));
+      r.cust = tw ? digitsOnly((tw.contract || tw.invoice).customer_no) : row ? row.cust : nextCustomerNo(custs);
+      custs.push(r.cust);
+    }
+    if (!r.order) { const o = nextOrderNo(orders); if (o) { r.order = o; orders.push(o); } }
+  }
 }
 function rowBlocked(r) {
   if (B.type === "typed" && B.makeContracts && (!String(r.cust || "").trim() || !String(r.order || "").trim())) return "Add the Customer # and Order #.";
@@ -1229,6 +1270,7 @@ async function bulkAdd(files) {
       if (B.type === "typed") r.amounts = { total: h.total || "", date: h.date || "" };
       r.match = B.type === "contract" || B.type === "invoice" ? matchJob(r) : null;
       r.status = "ready";
+      bulkAutoNumbers();
     } catch (e) { r.status = "error"; r.msg = (e && e.message) || "It couldn't be read."; }
     drawBulk();
   }
@@ -1288,7 +1330,7 @@ function drawBulk() {
 
   // options
   if (!B.done && live.length) {
-    if (B.type === "typed") h += '<div class="card bulk-opts"><label class="check"><input type="checkbox" id="b-mk"' + (B.makeContracts ? " checked" : "") + (B.running ? " disabled" : "") + '><span><b>Also make the sales contracts</b><span class="hint">Type each estimate\'s Customer # and Order # below, exactly as given.</span></span></label>' +
+    if (B.type === "typed") h += '<div class="card bulk-opts"><label class="check"><input type="checkbox" id="b-mk"' + (B.makeContracts ? " checked" : "") + (B.running ? " disabled" : "") + '><span><b>Also make the sales contracts</b><span class="hint">Each one gets the next Customer # and Order #, filled in below. Change any that need it.</span></span></label>' +
       (B.makeContracts && !B.running ? '<div class="fill-row"><span class="hint">Numbers that count up? Fill them in order:</span><input type="text" id="f-cust" inputmode="numeric" placeholder="First Customer #" aria-label="First Customer #"><input type="text" id="f-order" inputmode="numeric" placeholder="First Order #" aria-label="First Order #"><button class="btn btn-secondary" type="button" id="f-go">Fill in</button></div>' : "") + '</div>';
     if (B.type === "contract") h += '<div class="card bulk-opts"><label class="check"><input type="checkbox" id="b-mi"' + (B.makeInvoices ? " checked" : "") + (B.running ? " disabled" : "") + '><span><b>Make the final invoices</b><span class="hint">Each invoice uses its contract\'s Total, Deposit and Final Due. Untick to only add the contracts.</span></span></label></div>';
     if (B.type === "hand" && !B.running) h += B.readerOk === false
@@ -1359,7 +1401,7 @@ function wireBulk() {
     ["dragleave", "drop"].forEach(t => drop.addEventListener(t, () => drop.classList.remove("over")));
     drop.addEventListener("drop", (e) => { e.preventDefault(); const fs = [...(e.dataTransfer && e.dataTransfer.files || [])]; if (fs.length) bulkAdd(fs); });
   }
-  if ($("#b-mk")) $("#b-mk").addEventListener("change", (e) => { B.makeContracts = e.target.checked; drawBulk(); });
+  if ($("#b-mk")) $("#b-mk").addEventListener("change", (e) => { B.makeContracts = e.target.checked; bulkAutoNumbers(); drawBulk(); });
   if ($("#b-mi")) $("#b-mi").addEventListener("change", (e) => { B.makeInvoices = e.target.checked; drawBulk(); });
   if ($("#f-go")) $("#f-go").addEventListener("click", () => {
     const c = $("#f-cust").value.trim(), o = $("#f-order").value.trim();
@@ -1927,7 +1969,7 @@ async function viewJob() {
   if (bytes) { $("#dl").addEventListener("click", () => offerFile(d.file, bytes)); renderPdf(bytes, $("#prev")); }
   if (tab === "contract" && bytes) pdfText(bytes).then(t => {
     const slot = $("#qr-slot");
-    if (!slot || t === null || /Scan to pay with Zelle/.test(t)) return;
+    if (!slot || t === null || /Scan to pay with Zelle|bank.s Zelle/.test(t)) return;
     slot.innerHTML = '<div class="note warn"><b>Payment QR codes missing</b><span>This contract was made before the Square, Venmo and Zelle QR codes were added.</span></div>' +
       '<button class="btn btn-secondary btn-block" type="button" id="add-qr" data-needs-engine>Add the payment QR codes</button>';
     $("#add-qr").addEventListener("click", async () => {
@@ -1945,23 +1987,41 @@ async function viewJob() {
 }
 const PLACEHOLDER = (t) => '<div class="placeholder"><div><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M6 2h9l5 5v15H6z"/><path d="M14 2v6h6"/></svg><p class="small" style="margin-top:8px">' + esc(t) + '</p></div></div>';
 function drawMakeContract(job, work) {
-  work.innerHTML = '<div class="card panel"><div class="card-head"><span class="section-title">Step 2 of 3</span><h2>Make the sales contract</h2><p class="muted">Type the Customer # and Order # exactly as given, including any zeros at the start.</p></div>' +
-    '<div class="field"><label for="m-cust">Customer #</label><input type="text" id="m-cust" inputmode="numeric" autocomplete="off" spellcheck="false" ></div>' +
-    '<div class="field"><label for="m-order">Order #</label><input type="text" id="m-order" inputmode="numeric" autocomplete="off" spellcheck="false" ></div>' +
+  const twin = sameCustomerJob(job.name, job.address, job);
+  const autoCust = twin ? digitsOnly((twin.contract || twin.invoice).customer_no) : nextCustomerNo();
+  const autoOrder = nextOrderNo();
+  work.innerHTML = '<div class="card panel"><div class="card-head"><span class="section-title">Step 2 of 3</span><h2>Make the sales contract</h2><p class="muted">The Customer # and Order # are filled in for you.</p></div>' +
+    '<div class="field"><label for="m-cust">Customer #</label><input type="text" id="m-cust" inputmode="numeric" autocomplete="off" spellcheck="false" readonly value="' + esc(autoCust) + '">' +
+      '<span class="hint" id="m-cust-hint">' + (twin ? esc(job.name) + " already has this Customer # from an earlier job." : "The next new Customer #.") + '</span></div>' +
+    '<label class="check"><input type="checkbox" id="m-own"><span><b>Use a Customer # from older paperwork</b><span class="hint">For a customer who already has a number but isn\'t in the program yet.</span></span></label>' +
+    '<div class="field"><label for="m-order">Order #</label><input type="text" id="m-order" inputmode="numeric" autocomplete="off" spellcheck="false"' + (autoOrder ? ' readonly value="' + esc(autoOrder) + '"' : "") + '>' +
+      '<span class="hint">' + (autoOrder ? "A new Order # for every sales contract." : "Type the first Order #. After this one, they're numbered for you.") + '</span></div>' +
     twoBox(false, isTwo(job.estimate) ? "estimate" : "") +
     '<button class="btn btn-primary btn-lg btn-block" type="button" id="make" data-needs-engine data-blocked="1">Make the sales contract</button>' +
     '<p class="why" data-engine-why></p></div>' + PLACEHOLDER("The sales contract will show here.");
-  const why = () => { const ok = $("#m-cust").value.trim() && $("#m-order").value.trim(); $("#make").dataset.blocked = ok ? "0" : "1"; refreshReadyBits(); };
+  const why = () => { const ok = /^\d+$/.test($("#m-cust").value.trim()) && /^\d+$/.test($("#m-order").value.trim()); $("#make").dataset.blocked = ok ? "0" : "1"; refreshReadyBits(); };
   ["#m-cust", "#m-order"].forEach(s => $(s).addEventListener("input", why));
+  $("#m-own").addEventListener("change", () => {
+    const own = $("#m-own").checked, c = $("#m-cust");
+    c.readOnly = !own; c.value = own ? "" : autoCust;
+    $("#m-cust-hint").textContent = own ? "Type it exactly as on the older paperwork, including any zeros at the start." : (twin ? job.name + " already has this Customer # from an earlier job." : "The next new Customer #.");
+    if (own) c.focus(); why();
+  });
   $("#m-order").addEventListener("keydown", (e) => { if (e.key === "Enter" && !$("#make").disabled) $("#make").click(); });
   $("#make").addEventListener("click", async () => {
     try {
+      const c = $("#m-cust").value.trim();
+      const other = $("#m-own").checked && JOBS.find(j => j.id !== job.id && digitsOnly((j.contract || j.invoice || {}).customer_no) === digitsOnly(c) && normName(j.name) !== normName(job.name));
+      if (other) {
+        const v = await ask({ title: "That Customer # is taken", text: other.name + " already has Customer # " + c + ". Use it for " + job.name + " anyway?", buttons: [{ label: "Change it", value: false, kind: "btn-primary" }, { label: "Use it anyway", value: true }] });
+        if (!v) return;
+      }
       busy("Making the sales contract…");
-      await makeContract(job, $("#m-cust").value.trim(), $("#m-order").value.trim(), twoChecked());
+      await makeContract(job, c, $("#m-order").value.trim(), twoChecked());
       await saveJob(job); unbusy(); openJob(job.id, "contract");
     } catch (e) { showError(e); }
   });
-  refreshReadyBits(); $("#m-cust").focus();
+  why(); if (!autoOrder) $("#m-order").focus();
 }
 const MONEY_RE = /^\$?\s*\d{1,3}(,?\d{3})*\.\d\d$/;
 function drawMakeInvoice(job, work, editing) {

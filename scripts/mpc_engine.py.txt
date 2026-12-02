@@ -141,6 +141,7 @@ PAY_URL = "https://checkout.square.site/merchant/ML9HVHFH1H8GA/checkout/G7QNAC6P
 VENMO_URL = "https://www.paypal.com/qrcodes/venmocs/ad306aa5-4ea1-4022-8dfd-c6f5a0bd7b6e?created=1718381611"
 ZELLE_URL = "https://enroll.zellepay.com/qr-codes?data=eyJ0b2tlbiI6IjIwODg2NjYyMTEiLCJuYW1lIjoiVE9SSSBSVVVEIiwiYWN0aW9uIjoiUGF5bWVudCJ9"
 CARLITO = "/usr/share/fonts/truetype/crosextra/Carlito-Regular.ttf"
+ZELLE_NOTE = ("Scan inside your bank's Zelle", "(not with the phone camera)")
 
 # Chrome-style dinosaur drawn in the middle of the code (20 x 22 pixels).
 DINO = ['...........########.', '..........##########', '..........##.#######', '..........##########', '..........##########', '..........##########', '..........#####.....', '..........########..', '#........#####......', '#......#######......', '##....##########....', '###..#########.#....', '##############......', '##############......', '.############.......', '..###########.......', '...#########........', '....#######.........', '.....###.##.........', '.....##...#.........', '.....#....#.........', '.....##...##........']
@@ -155,9 +156,13 @@ def add_pay_qr(path, have_square=False):
     from reportlab.pdfbase.ttfonts import TTFont
     w = PdfWriter(clone_from=path); pg = w.pages[-1]          # 2-page contracts: on page 2, under the amounts
     W, H = float(pg.mediabox.width), float(pg.mediabox.height)
-    size = 62.0; y = 20.0
+    # New contracts: codes sit a little higher so the Zelle note fits on two lines under its code.
+    # Older contracts that already have the Square code keep its height, and the Zelle note goes beside it.
+    size = 62.0; y = 20.0 if have_square else 30.0
     try: pdfmetrics.getFont("Carlito")
     except KeyError: pdfmetrics.registerFont(TTFont("Carlito", CARLITO))
+    try: pdfmetrics.getFont("Carlito-Bold")
+    except KeyError: pdfmetrics.registerFont(TTFont("Carlito-Bold", CARLITO.replace("Regular", "Bold")))
     buf = io.BytesIO(); c = canvas.Canvas(buf, pagesize=(W, H))
     def code(url, cx, label, level, dino):
         q = QrCodeWidget(url, barLevel=level); q.barBorder = 0
@@ -174,13 +179,22 @@ def add_pay_qr(path, have_square=False):
                 for k, ch in enumerate(row):
                     if ch == "#":
                         c.rect(dx + k * px, dy + (21 - r) * px, px * 1.02, px * 1.02, stroke=0, fill=1)
-        c.setFont("Carlito", 9.5); c.setFillColorRGB(0.2, 0.2, 0.2)
+        c.setFillColorRGB(0.2, 0.2, 0.2)
+        if isinstance(label, tuple):                              # Zelle: must be scanned inside the bank app
+            if have_square:
+                lx = x + size + 6; c.setFont("Carlito-Bold", 9); c.drawString(lx, y + size / 2 + 2, label[0])
+                c.setFont("Carlito", 9); c.drawString(lx, y + size / 2 - 9, label[1])
+            else:
+                c.setFont("Carlito-Bold", 9); c.drawCentredString(cx, y - 12, label[0])
+                c.setFont("Carlito", 9); c.drawCentredString(cx, y - 22, label[1])
+            return
+        c.setFont("Carlito", 9.5)
         c.drawCentredString(cx, y - 12, label)
     # Square stays in the middle, exactly where it was first added; Venmo on the left, Zelle on the right.
     if not have_square:                                          # contracts from before Venmo/Zelle already have it
         code(PAY_URL, W / 2, "Scan to pay with Square", "H", True)
     code(VENMO_URL, W / 2 - 130, "Scan to pay with Venmo", "M", False)
-    code(ZELLE_URL, W / 2 + 130, "Scan to pay with Zelle", "M", False)
+    code(ZELLE_URL, W / 2 + 130, ZELLE_NOTE, "M", False)
     c.save()
     pg.merge_page(PdfReader(io.BytesIO(buf.getvalue())).pages[0])
     with open(path, "wb") as fh: w.write(fh)

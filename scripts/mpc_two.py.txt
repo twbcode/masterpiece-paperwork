@@ -399,11 +399,11 @@ def _footer_pdf(text, W, H, kind):
         pdfmetrics.registerFont(TTFont("Carlito", CARLITO))
     right = W - 30.0; y = 12.0; size = 9.0
     if kind == "contract":
-        room = right - (W / 2 + 130 + 50)                      # right of the Zelle code and its label
+        room = right - (W / 2 + 130 + 62)                      # right of the Zelle code and its note
         while size > 6.5 and pdfmetrics.stringWidth(text, "Carlito", size) > room:
             size -= 0.25
         if pdfmetrics.stringWidth(text, "Carlito", size) > room:
-            size = 9.0; y = 90.0                                # above the codes
+            size = 9.0; y = 100.0                               # above the codes
     buf = io.BytesIO(); c = canvas.Canvas(buf, pagesize=(W, H))
     c.setFillColorRGB(0.15, 0.15, 0.15); c.setFont("Carlito", size)
     c.drawRightString(right, y, text)
