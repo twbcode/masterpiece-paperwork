@@ -38,8 +38,76 @@ _pil.Image = _img
 
 SCRIPTS = "/mpc/scripts"
 
+# 2-page documents: (index of the PDF it's made from, index of the blank form, index of the output folder, kind)
+_TWO = {"build_estimate.py": (None, 0, 2, "estimate"), "build_contract.py": (0, 1, 4, "contract"),
+        "build_invoice.py": (0, 1, 2, "invoice")}
+_SUFFIX = {"estimate": " Estimate.pdf", "contract": " Sales Contract.pdf", "invoice": " Final Invoice.pdf"}
+
 def run(script, argv):
-    """Run SCRIPTS/script with argv; return JSON {code, stdout, stderr}."""
+    """Run SCRIPTS/script with argv; return JSON {code, stdout, stderr}.
+    With "--two-page" (or when the PDF it's made from has 2 pages) the document is
+    made as 2 pages: see mpc_two.py."""
+    argv = list(argv)
+    two = "--two-page" in argv
+    argv = [a for a in argv if a != "--two-page"]
+    spec = _TWO.get(script)
+    if spec is None:
+        return _run(script, argv)
+    if SCRIPTS not in sys.path:
+        sys.path.insert(0, SCRIPTS)
+    import mpc_two
+    si, ti, oi, kind = spec
+    if si is not None and argv[si].lower().endswith(".pdf") and mpc_two.is_two_page(argv[si]):
+        two = True
+    if not two:
+        return _run(script, argv)
+    real_out = argv[oi]
+    tmp = "/tmp/mpc_two"
+    import shutil
+    shutil.rmtree(tmp, ignore_errors=True); os.makedirs(tmp + "/out")
+    try:
+        if si is not None and argv[si].lower().endswith(".pdf"):
+            mpc_two.make_tall(argv[si], tmp + "/source.pdf"); argv[si] = tmp + "/source.pdf"
+        tpl = argv[ti]
+        if kind == "invoice" and "--money-received" in argv:      # the form says "Money Received" before it's stretched
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                import build_invoice as _bi
+            from pypdf import PdfWriter
+            w = PdfWriter(clone_from=tpl)
+            _bi.relabel_money_received(w, tpl)
+            with open(tmp + "/form1.pdf", "wb") as fh:
+                w.write(fh)
+            tpl = tmp + "/form1.pdf"
+        mpc_two.make_tall_template(tpl, tmp + "/form.pdf"); argv[ti] = tmp + "/form.pdf"
+    except Exception as e:
+        return json.dumps({"code": 1, "stdout": json.dumps({"error": "The 2-page version couldn't be set up: %s" % e}), "stderr": ""})
+    argv[oi] = tmp + "/out"
+    res = json.loads(_run(script, argv, qr=False))
+    if res["code"] != 0:
+        return json.dumps(res)
+    try:
+        os.makedirs(real_out, exist_ok=True)
+        made = None
+        for n in os.listdir(tmp + "/out"):
+            if n.lower().endswith(".pdf"):
+                last = n[:-len(_SUFFIX[kind])] if n.endswith(_SUFFIX[kind]) else n[:-4]
+                made = os.path.join(real_out, n)
+                mpc_two.split_tall(os.path.join(tmp + "/out", n), made, kind, last)
+                if kind == "contract":
+                    add_pay_qr(made)
+        out = res["stdout"]; i = out.find("{")
+        rep = json.loads(out[i:])
+        rep["pages"] = 2
+        if made:
+            rep["output"] = made
+        res["stdout"] = json.dumps(rep, indent=2)
+    except Exception as e:
+        import traceback
+        res = {"code": 1, "stdout": json.dumps({"error": "The 2-page version couldn't be finished: %s" % e}),
+               "stderr": traceback.format_exc()}
+    return json.dumps(res)
+
+def _run(script, argv, qr=True):
     path = os.path.join(SCRIPTS, script)
     out, err = io.StringIO(), io.StringIO()
     old_argv = sys.argv
@@ -57,7 +125,7 @@ def run(script, argv):
                 code = 1
     finally:
         sys.argv = old_argv
-    if code == 0 and script == "build_contract.py":          # every sales contract gets the payment QR code
+    if qr and code == 0 and script == "build_contract.py":          # every sales contract gets the payment QR code
         try:
             for n in os.listdir(argv[-1]):
                 if n.endswith("Sales Contract.pdf"):
@@ -85,7 +153,7 @@ def add_pay_qr(path, have_square=False):
     from reportlab.graphics import renderPDF
     from reportlab.pdfbase import pdfmetrics
     from reportlab.pdfbase.ttfonts import TTFont
-    w = PdfWriter(clone_from=path); pg = w.pages[0]
+    w = PdfWriter(clone_from=path); pg = w.pages[-1]          # 2-page contracts: on page 2, under the amounts
     W, H = float(pg.mediabox.width), float(pg.mediabox.height)
     size = 62.0; y = 20.0
     try: pdfmetrics.getFont("Carlito")
@@ -133,7 +201,14 @@ def read_header(path):
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
         import build_contract as bc
         import build_invoice as bi
-    out = {"kind": "", "fields": {}, "date": "", "total": "", "customer_no": "", "order_no": ""}
+    out = {"kind": "", "fields": {}, "date": "", "total": "", "customer_no": "", "order_no": "", "pages": 1}
+    try:                                       # a 2-page document is read as one tall page
+        import mpc_two
+        if mpc_two.is_two_page(path):
+            mpc_two.make_tall(path, "/tmp/mpc_header.pdf")
+            path = "/tmp/mpc_header.pdf"; out["pages"] = 2
+    except Exception:
+        pass
     try:
         with pdfplumber.open(path) as pdf:
             P = pdf.pages[0]

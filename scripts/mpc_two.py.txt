@@ -1,0 +1,438 @@
+# Masterpiece paperwork: 2-page estimates, sales contracts and final invoices.
+#
+# The company scripts work on one page. For a 2-page document they are given one
+# tall page (two pages stacked, page 1 on top) and their tall result is cut back
+# into two pages here:
+#
+#   page 1  the form as usual, but the bottom part (totals, terms, signatures) is
+#           replaced by more description lines; footer "Smith Sales Contract 1 of 2"
+#   page 2  the form's header and title, a compact Name / Customer # / Order # block,
+#           more description lines, then the bottom part from page 1; footer "... 2 of 2"
+#
+# Everything here works on PDF content directly, so nothing hidden is left behind
+# (text that is cut away is removed, not covered up).
+import io, os, re
+from pypdf import PdfReader, PdfWriter, Transformation, PageObject
+from pypdf.generic import (ContentStream, DecodedStreamObject, NameObject, DictionaryObject,
+                           ArrayObject, FloatObject, NumberObject)
+import pdfplumber
+
+FOOT = 28.0            # PDF units at the bottom of each page kept for the "1 of 2" footer
+FOOT_GAP = 40.0        # page 1's extra lines stop this far above the bottom edge
+CARLITO = "/usr/share/fonts/truetype/crosextra/Carlito-Regular.ttf"
+DOC_NAME = {"estimate": "Estimate", "contract": "Sales Contract", "invoice": "Final Invoice"}
+
+class TwoPageError(Exception):
+    pass
+
+# ---------------------------------------------------------------- content cropping
+PATH_OPS = {b"m", b"l", b"c", b"v", b"y", b"h", b"re"}
+PAINT_OPS = {b"S", b"s", b"f", b"F", b"f*", b"B", b"B*", b"b", b"b*", b"n"}
+SHOW_OPS = {b"Tj", b"TJ", b"'", b'"'}
+IDENT = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+
+def _mul(m, n):
+    a, b, c, d, e, f = m; A, B, C, D, E, F = n
+    return (a*A + b*C, a*B + b*D, c*A + d*C, c*B + d*D, e*A + f*C + E, e*B + f*D + F)
+
+def _pt(m, x, y):
+    a, b, c, d, e, f = m
+    return (a*x + c*y + e, b*x + d*y + f)
+
+def _hits(bb, keeps):
+    x0, y0, x1, y1 = bb
+    return any(x1 >= k[0] - 0.5 and x0 <= k[2] + 0.5 and y1 >= k[1] - 0.5 and y0 <= k[3] + 0.5 for k in keeps)
+
+def _inside(x, y, keeps):
+    return any(k[0] - 1 <= x <= k[2] + 1 and k[1] <= y <= k[3] for k in keeps)
+
+def _unit_bbox(ctm):
+    pts = [_pt(ctm, x, y) for x, y in ((0, 0), (1, 0), (0, 1), (1, 1))]
+    xs = [p[0] for p in pts]; ys = [p[1] for p in pts]
+    return (min(xs), min(ys), max(xs), max(ys))
+
+ALL = [(-1e9, -1e9, 1e9, 1e9)]
+VISIBLE = SHOW_OPS | (PAINT_OPS - {b"n"}) | {b"Do", b"sh", b"INLINE IMAGE"}
+
+def _isect(a, b):
+    if a is None:
+        return b
+    r = (max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3]))
+    return r if r[0] <= r[2] and r[1] <= r[3] else (0, 0, -1, -1)
+
+def _within(bb, keeps):
+    return any(k[0] - 0.5 <= bb[0] and bb[2] <= k[2] + 0.5 and k[1] - 0.5 <= bb[1] and bb[3] <= k[3] + 0.5 for k in keeps)
+
+def _prune(ops):
+    """Drop text blocks, q/Q groups and marked-content groups left with nothing that draws."""
+    OPEN = {b"BT": b"ET", b"q": b"Q", b"BMC": b"EMC", b"BDC": b"EMC"}
+    CLOSE = {b"ET", b"Q", b"EMC"}
+    out = []; marks = []                       # [closing op, index in out, drew anything]
+    for operands, op in ops:
+        if op in (b"BMC", b"BDC", b"EMC", b"MP", b"DP"):
+            continue                           # accessibility tags only (and often badly nested)
+        if op in OPEN:
+            marks.append([OPEN[op], len(out), False]); out.append((operands, op)); continue
+        if op in CLOSE:
+            if marks and marks[-1][0] == op:
+                _, i, drew = marks.pop()
+                if not drew:
+                    del out[i:]; continue
+                out.append((operands, op))
+                if marks:
+                    marks[-1][2] = True
+                continue
+            for m in marks:                    # badly nested: keep everything still open
+                m[2] = True
+            k = next((k for k in range(len(marks) - 1, -1, -1) if marks[k][0] == op), None)
+            if k is not None:
+                del marks[k:]
+            out.append((operands, op)); continue
+        out.append((operands, op))
+        if op in VISIBLE and marks:
+            marks[-1][2] = True
+    return out
+
+def crop_stream(content, resources, reader, w, memo, keeps, ctm=IDENT):
+    """A copy of `content` without anything that lies wholly outside the `keeps`
+    rectangles (PDF coordinates of the page): text whose starting point is outside,
+    lines/boxes and pictures entirely outside. Nested forms are cropped the same way."""
+    resources = resources.get_object() if resources is not None else DictionaryObject()
+    xobjs = resources.get("/XObject")
+    xobjs = xobjs.get_object() if xobjs is not None else DictionaryObject()
+    new_x = DictionaryObject()
+    cs = ContentStream(content, reader)
+    out = []; pending = []; pts = []; clip = False; stack = []; clip_bb = None
+    tm = tlm = IDENT; tl = 0.0
+    def add_pts(*xy):
+        for i in range(0, len(xy), 2):
+            pts.append(_pt(ctm, float(xy[i]), float(xy[i + 1])))
+    for operands, op in cs.operations:
+        if op in PATH_OPS:
+            pending.append((operands, op))
+            if op == b"re":
+                x, y, ww, hh = (float(v) for v in operands)
+                add_pts(x, y, x + ww, y, x, y + hh, x + ww, y + hh)
+            elif op != b"h":
+                add_pts(*operands)
+            continue
+        if op in (b"W", b"W*"):
+            clip = True; pending.append((operands, op)); continue
+        if op in PAINT_OPS:
+            if clip:
+                if pts:
+                    clip_bb = _isect(clip_bb, (min(p[0] for p in pts), min(p[1] for p in pts),
+                                               max(p[0] for p in pts), max(p[1] for p in pts)))
+                out.extend(pending)
+                out.append((operands, op) if op != b"n" and pts and _hits(
+                    (min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts)), keeps)
+                    else ([], b"n"))
+            elif op != b"n" and pts:
+                bb = (min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts))
+                if _hits(bb, keeps):
+                    out.extend(pending); out.append((operands, op))
+            pending = []; pts = []; clip = False; continue
+        if op == b"INLINE IMAGE":
+            if _hits(_unit_bbox(ctm), keeps):
+                out.append((operands, op))
+            continue
+        if op == b"Do":
+            name = operands[0]
+            xo = xobjs.get(name)
+            if xo is None:
+                continue
+            ref = xobjs.raw_get(name)
+            xo = xo.get_object()
+            if xo.get("/Subtype") == "/Form":
+                fm = tuple(float(v) for v in xo.get("/Matrix", [1, 0, 0, 1, 0, 0]))
+                fb = [float(v) for v in xo["/BBox"]]
+                m = _mul(fm, ctm)
+                cs_ = [_pt(m, fb[0], fb[1]), _pt(m, fb[2], fb[1]), _pt(m, fb[0], fb[3]), _pt(m, fb[2], fb[3])]
+                eff = _isect(clip_bb, (min(p[0] for p in cs_), min(p[1] for p in cs_), max(p[0] for p in cs_), max(p[1] for p in cs_)))
+                if eff[2] < eff[0] or not _hits(eff, keeps):
+                    continue                     # nothing of it shows on this page
+                sub = ALL if _within(eff, keeps) else keeps
+                key = (getattr(ref, "idnum", id(xo)), "all") if sub is ALL else \
+                      (getattr(ref, "idnum", id(xo)), tuple(round(v, 3) for v in ctm), tuple(keeps))
+                if key not in memo:
+                    data, res = crop_stream(xo, xo.get("/Resources"), reader, w, memo, sub, m)
+                    s = DecodedStreamObject(); s.set_data(data)
+                    s[NameObject("/Type")] = NameObject("/XObject")
+                    s[NameObject("/Subtype")] = NameObject("/Form")
+                    s[NameObject("/BBox")] = xo["/BBox"].clone(w)
+                    if "/Matrix" in xo:
+                        s[NameObject("/Matrix")] = xo["/Matrix"].clone(w)
+                    s[NameObject("/Resources")] = res
+                    memo[key] = w._add_object(s)
+                new_x[NameObject(name)] = memo[key]
+                out.append((operands, op))
+            elif _hits(_unit_bbox(ctm), keeps):
+                new_x[NameObject(name)] = ref.clone(w)
+                out.append((operands, op))
+            continue
+        if op == b"q":
+            stack.append((ctm, clip_bb))
+        elif op == b"Q":
+            if stack:
+                ctm, clip_bb = stack.pop()
+        elif op == b"cm":
+            ctm = _mul(tuple(float(v) for v in operands), ctm)
+        elif op == b"BT":
+            tm = tlm = IDENT
+        elif op == b"Tm":
+            tm = tlm = tuple(float(v) for v in operands)
+        elif op in (b"Td", b"TD"):
+            if op == b"TD":
+                tl = -float(operands[1])
+            tlm = _mul((1, 0, 0, 1, float(operands[0]), float(operands[1])), tlm); tm = tlm
+        elif op == b"TL":
+            tl = float(operands[0])
+        elif op == b"T*":
+            tlm = _mul((1, 0, 0, 1, 0, -tl), tlm); tm = tlm
+        if op in SHOW_OPS:
+            if op in (b"'", b'"'):
+                tlm = _mul((1, 0, 0, 1, 0, -tl), tlm); tm = tlm
+            x, y = _pt(ctm, tm[4], tm[5])
+            if not _inside(x, y, keeps):
+                if op == b"'":
+                    out.append(([], b"T*"))
+                elif op == b'"':
+                    out.append(([operands[0]], b"Tw")); out.append(([operands[1]], b"Tc")); out.append(([], b"T*"))
+                continue
+        out.append((operands, op))
+    cs.operations = _prune(out)
+    res = DictionaryObject()
+    for k in ("/Font", "/ExtGState", "/ColorSpace", "/Pattern", "/Shading", "/Properties"):
+        if k in resources:
+            res[NameObject(k)] = resources.raw_get(k).clone(w)
+    res[NameObject("/XObject")] = new_x
+    return cs.get_data(), res
+
+def crop_page(w, reader, page, keeps, memo=None):
+    """A free-standing page holding only the parts of `page` inside `keeps`
+    (and clipped to them), its objects added to writer `w`."""
+    W, H = float(page.mediabox.width), float(page.mediabox.height)
+    p = PageObject.create_blank_page(None, W, H)
+    if page.get("/Contents") is None:
+        return p
+    data, res = crop_stream(page.get_contents(), page.get("/Resources"), reader, w,
+                            {} if memo is None else memo, keeps)
+    clip = " ".join(f"{k[0]:.3f} {k[1]:.3f} {k[2] - k[0]:.3f} {k[3] - k[1]:.3f} re" for k in keeps)
+    s = DecodedStreamObject(); s.set_data(("q " + clip + " W n\n").encode() + data + b"\nQ\n")
+    p[NameObject("/Resources")] = res
+    p[NameObject("/Contents")] = w._add_object(s)
+    return p
+
+def _put(dest, piece, dx=0.0, dy=0.0):
+    if dx or dy:
+        dest.merge_transformed_page(piece, Transformation().translate(dx, dy))
+    else:
+        dest.merge_page(piece)
+
+# ---------------------------------------------------------------- reading a form's layout
+def _words(P):
+    return P.extract_words(keep_blank_chars=False, x_tolerance=1.5)
+
+def _hrules(P, minw, maxw):
+    out = []
+    for r in P.rects + P.lines:
+        h = abs(r["bottom"] - r["top"]); wd = r["x1"] - r["x0"]
+        if h < 2 and minw <= wd <= maxw:
+            if not any(abs(r["top"] - d["top"]) < 1 and abs(r["x0"] - d["x0"]) < 2 for d in out):
+                out.append(r)
+    return sorted(out, key=lambda r: r["top"])
+
+def _first(ws, text, cond=lambda w: True):
+    c = [w for w in ws if w["text"] == text and cond(w)]
+    return min(c, key=lambda w: w["top"]) if c else None
+
+def layout(P, page_h=None):
+    """Where things are on page 1 of a blank or filled-in form (top-down coordinates),
+    `P` a pdfplumber page as tall as one page (or cropped to page 1)."""
+    ws = _words(P)
+    allw = " ".join(w["text"] for w in ws)
+    kind = ("contract" if "Terms:" in allw else "invoice" if "Received" in allw and "Balance" in allw
+            else "estimate" if "Expires" in allw else "")
+    if not kind:
+        raise TwoPageError("This doesn't look like a Masterpiece estimate, sales contract or final invoice.")
+    dl = _first(ws, "Description:")
+    if dl is None:
+        raise TwoPageError("Couldn't find 'Description:' on the form.")
+    if kind == "estimate":
+        cut_lab = _first(ws, "Total:", lambda w: w["top"] > dl["top"])
+    elif kind == "contract":
+        cut_lab = _first(ws, "Terms:", lambda w: w["top"] > dl["top"])
+    else:
+        cut_lab = _first(ws, "Contract", lambda w: w["top"] > dl["top"])
+    if cut_lab is None:
+        raise TwoPageError("Couldn't find the bottom part of the form.")
+    desc = [r for r in _hrules(P, 400, 600) if dl["bottom"] < r["top"] < min(cut_lab["top"], page_h or 1e9)]
+    if len(desc) < 3:
+        raise TwoPageError("Couldn't find the description lines on the form.")
+    gaps = sorted(b["top"] - a["top"] for a, b in zip(desc, desc[1:]))
+    pitch = gaps[len(gaps) // 2]
+    last = desc[-1]
+    thick = max(0.48, abs(last["bottom"] - last["top"]), float(last.get("linewidth") or 0) if last["object_type"] == "line" else 0)
+    name = _first(ws, "Name:", lambda w: w["top"] < dl["top"])
+    if name is None:
+        raise TwoPageError("Couldn't find 'Name:' on the form.")
+    nr = [r for r in _hrules(P, 40, 260) if name["x1"] - 2 < r["x0"] < name["x1"] + 80
+          and name["bottom"] - 3 <= r["top"] < name["top"] + 22]
+    if not nr:
+        raise TwoPageError("Couldn't find the line next to 'Name:' on the form.")
+    nr = min(nr, key=lambda r: r["top"])
+    piece = [name["x0"] - 4, name["top"] - 9, nr["x1"] + 4, nr["top"] + thick + 3]   # x0, top, x1, bottom
+    out = {"kind": kind, "W": float(P.width), "pitch": pitch, "desc_x0": last["x0"], "desc_x1": last["x1"],
+           "thick": thick, "last_top": last["top"], "n_desc": len(desc),
+           "cut": (last["top"] + thick + cut_lab["top"]) / 2.0, "piece": piece, "shift": (0.0, 0.0)}
+    cust = _first(ws, "Customer", lambda w: w["top"] < dl["top"])
+    order = _first(ws, "Order", lambda w: w["top"] < dl["top"])
+    if kind != "estimate" and cust and order:
+        box = [o for o in P.rects + P.lines if cust["x0"] - 12 <= o["x0"] and o["x1"] <= cust["x0"] + 260
+               and cust["top"] - 8 <= o["top"] and o["bottom"] <= order["bottom"] + 8]
+        bx1 = max([o["x1"] for o in box] + [order["x1"] + 60])
+        bb = max([o["bottom"] for o in box] + [order["bottom"] + 2])
+        bt = min([o["top"] for o in box] + [cust["top"] - 2])
+        out["head_bottom"] = bb + 2.5
+        # the Name row goes beside the Customer # / Order # box, centred on it
+        dx = (bx1 + 28) - piece[0]
+        dtop = ((bt + bb) / 2.0) - ((piece[1] + piece[3]) / 2.0)
+        out["shift"] = (dx, dtop)
+        out["band_bottom"] = max(bb, piece[3] + dtop) + 2
+    else:
+        out["head_bottom"] = piece[1] - 1
+        out["band_bottom"] = piece[3] + 2
+    return out
+
+def page2_rule_tops(L):
+    tops = []; t = L["last_top"]
+    while t >= L["band_bottom"] + 2.2 * L["pitch"]:
+        tops.append(t); t -= L["pitch"]
+    return sorted(tops)
+
+def page1_extra_tops(L, H):
+    tops = []; t = L["last_top"] + L["pitch"]
+    while t <= H - FOOT_GAP:
+        tops.append(t); t += L["pitch"]
+    return tops
+
+# ---------------------------------------------------------------- the tall form the scripts fill in
+def _rules_pdf(tops, L, H):
+    """One page of extra description lines, as a PDF page (lines given top-down in a page of height H)."""
+    from reportlab.pdfgen import canvas
+    buf = io.BytesIO(); c = canvas.Canvas(buf, pagesize=(L["W"], H))
+    c.setFillColorRGB(0, 0, 0)
+    for t in tops:
+        c.rect(L["desc_x0"], H - t - L["thick"], L["desc_x1"] - L["desc_x0"], L["thick"], stroke=0, fill=1)
+    c.save()
+    return PdfReader(io.BytesIO(buf.getvalue())).pages[0]
+
+def make_tall_template(tpl_path, out_path):
+    r = PdfReader(tpl_path)
+    if len(r.pages) != 1:
+        raise TwoPageError("The blank form should be one page.")
+    src = r.pages[0]
+    W, H = float(src.mediabox.width), float(src.mediabox.height)
+    with pdfplumber.open(tpl_path) as pdf:
+        L = layout(pdf.pages[0])
+    w = PdfWriter()
+    tall = w.add_blank_page(W, 2 * H)
+    memo = {}
+    cut_y = H - L["cut"]                                     # PDF y of the cut on page 1
+    _put(tall, crop_page(w, r, src, [(0, cut_y, W, H)], memo), 0, H)          # page 1, top part of the form
+    _put(tall, crop_page(w, r, src, [(0, 0, W, cut_y)], memo))                # page 2, bottom part of the form
+    _put(tall, _rules_pdf(page1_extra_tops(L, H), L, H), 0, H)
+    _put(tall, _rules_pdf(page2_rule_tops(L), L, H))
+    with open(out_path, "wb") as fh:
+        w.write(fh)
+    return L
+
+# ---------------------------------------------------------------- 2-page PDFs <-> one tall page
+def is_two_page(path):
+    try:
+        r = PdfReader(path)
+    except Exception:
+        return False
+    if len(r.pages) != 2:
+        return False
+    meta = r.metadata or {}
+    if str(meta.get("/MPCPages", "")) == "2":
+        return True
+    try:
+        return bool(re.search(r"(Estimate|Sales Contract|Final Invoice)\s+1 of 2", r.pages[0].extract_text() or ""))
+    except Exception:
+        return False
+
+def make_tall(path, out_path):
+    """Stack a 2-page document (or a 1-page one over a blank page) into one tall page for
+    the scripts to read. The page-2 header block and both footers are left out, so every
+    label and filled-in value appears once."""
+    r = PdfReader(path)
+    p1 = r.pages[0]
+    W, H = float(p1.mediabox.width), float(p1.mediabox.height)
+    w = PdfWriter()
+    tall = w.add_blank_page(W, 2 * H)
+    if len(r.pages) >= 2:
+        with pdfplumber.open(path) as pdf:
+            P2 = pdf.pages[1]
+            rules = _hrules(P2, 400, 600)
+            if len(rules) < 2:
+                raise TwoPageError("Page 2 of this document doesn't have the usual description lines.")
+            pitch = rules[1]["top"] - rules[0]["top"]
+            band_end = rules[0]["top"] - 0.9 * pitch          # top-down; everything above is the header block
+        _put(tall, crop_page(w, r, p1, [(0, FOOT, W, H)]), 0, H)
+        _put(tall, crop_page(w, r, r.pages[1], [(0, FOOT, W, H - band_end)]))
+    else:
+        _put(tall, p1 if p1.get("/Contents") is not None else PageObject.create_blank_page(None, W, H), 0, H)
+    with open(out_path, "wb") as fh:
+        w.write(fh)
+
+def _footer_pdf(text, W, H, kind):
+    """The footer, bottom right. On a sales contract the payment codes sit along the bottom
+    middle, so there the footer keeps to the right of them (smaller, or just above them)."""
+    from reportlab.pdfgen import canvas
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    try:
+        pdfmetrics.getFont("Carlito")
+    except KeyError:
+        pdfmetrics.registerFont(TTFont("Carlito", CARLITO))
+    right = W - 30.0; y = 12.0; size = 9.0
+    if kind == "contract":
+        room = right - (W / 2 + 130 + 50)                      # right of the Zelle code and its label
+        while size > 6.5 and pdfmetrics.stringWidth(text, "Carlito", size) > room:
+            size -= 0.25
+        if pdfmetrics.stringWidth(text, "Carlito", size) > room:
+            size = 9.0; y = 90.0                                # above the codes
+    buf = io.BytesIO(); c = canvas.Canvas(buf, pagesize=(W, H))
+    c.setFillColorRGB(0.15, 0.15, 0.15); c.setFont("Carlito", size)
+    c.drawRightString(right, y, text)
+    c.save()
+    return PdfReader(io.BytesIO(buf.getvalue())).pages[0]
+
+def split_tall(tall_path, out_path, doc_kind, last_name):
+    """Cut a filled-in tall page back into the two pages, add the page-2 header block
+    (copied from page 1, with its filled-in values) and the footers."""
+    r = PdfReader(tall_path)
+    src = r.pages[0]
+    W, H2 = float(src.mediabox.width), float(src.mediabox.height)
+    H = H2 / 2.0
+    with pdfplumber.open(tall_path) as pdf:
+        L = layout(pdf.pages[0], page_h=H)
+    w = PdfWriter()
+    memo = {}
+    p1 = w.add_blank_page(W, H)
+    _put(p1, crop_page(w, r, src, [(0, H, W, H2)], memo), 0, -H)
+    p2 = w.add_blank_page(W, H)
+    _put(p2, crop_page(w, r, src, [(0, 0, W, H)], memo))
+    # page 2 header: logo, title and (contract, invoice) the Customer # / Order # box, as filled in on page 1
+    _put(p2, crop_page(w, r, src, [(0, H2 - L["head_bottom"], W, H2)], memo), 0, -H)
+    x0, t0, x1, t1 = L["piece"]
+    dx, dtop = L["shift"]
+    _put(p2, crop_page(w, r, src, [(x0, H2 - t1, x1, H2 - t0)], memo), dx, -H - dtop)
+    name = f"{last_name} {DOC_NAME[doc_kind]}"
+    _put(p1, _footer_pdf(f"{name} 1 of 2", W, H, doc_kind))
+    _put(p2, _footer_pdf(f"{name} 2 of 2", W, H, doc_kind))
+    w.add_metadata({"/MPCPages": "2"})
+    with open(out_path, "wb") as fh:
+        w.write(fh)

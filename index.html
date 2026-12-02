@@ -108,6 +108,8 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .check { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
 .check input { width: 18px; height: 18px; margin: 3px 0 0; accent-color: var(--accent); flex: none; }
 .check b { display: block; font-weight: 600; }
+.two-page { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg, transparent); }
+.two-page:has(input:disabled) { cursor: default; opacity: .85; }
 details.more > summary { cursor: pointer; font-weight: 600; color: var(--accent); font-size: 15px; list-style: none; display: inline-flex; gap: 6px; align-items: center; }
 details.more > summary::-webkit-details-marker { display: none; }
 details.more > summary::before { content: "+"; font-weight: 700; width: 14px; }
@@ -191,6 +193,7 @@ details.more > div { display: grid; gap: 16px; margin-top: 14px; }
 .facts div.total dd { color: var(--accent); }
 .paper { background: #fff; border: 1px solid var(--line); border-radius: 6px; box-shadow: var(--shadow-lg); overflow: hidden; line-height: 0; max-width: 100%; }
 .paper canvas { width: 100%; height: auto; display: block; }
+.paper canvas + canvas { border-top: 10px solid var(--bg, #eef1f0); }
 .paper .ph { line-height: 1.5; padding: 20px; color: var(--muted); font-size: 14px; }
 .placeholder { border: 1px dashed var(--line-strong); border-radius: 6px; aspect-ratio: 8.5 / 11; display: grid; place-items: center; text-align: center; color: var(--faint); padding: 24px; background: var(--surface); width: 100%; }
 .older > summary { cursor: pointer; color: var(--muted); font-size: 14px; font-weight: 600; }
@@ -318,7 +321,7 @@ dialog .row { justify-content: flex-end; margin-top: 6px; }
 (() => {
 "use strict";
 /* ================================================================ basics */
-const APP_VERSION = "1.1.0";
+const APP_VERSION = "1.2.0";
 const ROOT_NAME = "Masterpiece Paperwork";
 const JOB_FILE = "job details.json";
 const OLDER = "Older versions";
@@ -344,7 +347,7 @@ const WHEELS = [
   "pdfminer_six-20260107-py3-none-any.b64.txt", "pdfplumber-0.11.10-py3-none-any.b64.txt",
   "pypdf-6.17.0-py3-none-any.b64.txt", "reportlab-5.0.1-py3-none-any.b64.txt",
 ];
-const SCRIPTS = ["mpc_engine.py", "build_contract.py", "build_invoice.py", "build_estimate.py", "analyze_photo.py", "add_pay_qr.py"];
+const SCRIPTS = ["mpc_engine.py", "mpc_two.py", "build_contract.py", "build_invoice.py", "build_estimate.py", "analyze_photo.py", "add_pay_qr.py"];
 const WORKER_MAIN = `
 let py = null, eng = null;
 const get = async (u) => { const r = await fetch(u); if (!r.ok) throw new Error("Couldn't load " + u.split("/").pop() + " (" + r.status + ")"); return new Uint8Array(await r.arrayBuffer()); };
@@ -645,43 +648,62 @@ async function saveForm(kind, f) {
 async function enterApp() { try { await loadJobs(); } catch (e) { console.error(e); } go((await formsMissing()).length ? "forms" : "home"); }
 
 /* ================================================================ building documents */
-/* Long estimates: if the usual spacing doesn't fit on the form, try tighter spacing. */
+/* Long estimates: if the usual spacing doesn't fit on one page, a little tighter spacing is tried, then
+   2 pages (the totals and signature move to page 2), tightening the spacing there too if it has to.
+   With two = true it goes straight to 2 pages. Every later step stays 2 pages once a document is. */
 const LAYOUTS = [[2, 3], [2, 2], [1, 2], [1, 1]];   // [lines from text to its price, lines from price to next item]
-async function buildEstimate(det) {
-  let last;
-  for (let lv = 0; lv < LAYOUTS.length; lv++) {
+const pagesOf = (r) => (r && r.rep && r.rep.pages === 2) ? 2 : 1;
+async function buildEstimate(det, two) {
+  const plan = (two ? [] : [[0, false], [1, false]]).concat(LAYOUTS.map((_, lv) => [lv, true]));
+  for (const [lv, tp] of plan) {
     const files = { "transcription.json": utf8(JSON.stringify(toTranscription(det, lv), null, 1)) };
     const tpl = await formPath("estimate", files);
-    try { return finish(await runScript("build_estimate.py", [tpl, "/mpc/job/transcription.json", "/mpc/out"], files)); }
-    catch (e) { last = e; if (!/needs more than the template/.test(e && e.message || "")) throw e; }
+    try {
+      const r = finish(await runScript("build_estimate.py", [tpl, "/mpc/job/transcription.json", "/mpc/out"].concat(tp ? ["--two-page"] : []), files));
+      r.pages = pagesOf(r);
+      if (tp && !two) r.rep.warnings = ["It didn't fit on one page, so it was made as 2 pages."].concat(r.rep.warnings || []);
+      return r;
+    }
+    catch (e) { if (!/needs more than the template/.test(e && e.message || "")) throw e; }
   }
-  throw new BuildError("This estimate has more writing than fits on one form, even with the spacing tightened. Shorten some of the items, then try again.");
+  throw new BuildError("This estimate has more writing than fits, even on 2 pages with the spacing tightened. Shorten some of the items, then try again.");
 }
-async function buildContract(estBytes, cust, order) {
+async function buildContract(estBytes, cust, order, two) {
   const files = { "estimate.pdf": estBytes };
   const tpl = await formPath("contract", files);
-  return finish(await runScript("build_contract.py", ["/mpc/job/estimate.pdf", tpl, cust, order, "/mpc/out"], files));
+  const r = finish(await runScript("build_contract.py", ["/mpc/job/estimate.pdf", tpl, cust, order, "/mpc/out"].concat(two ? ["--two-page"] : []), files));
+  r.pages = pagesOf(r); return r;
 }
 async function buildInvoice(conBytes, o) {
   const files = { "contract.pdf": conBytes };
   const tpl = await formPath("invoice", files);
   const args = ["/mpc/job/contract.pdf", tpl, "/mpc/out"];
+  if (o.two_page) args.push("--two-page");
   if (o.pay === "money") args.push("--money-received", o.received, "--amount-due", o.due);
   if (o.no_gaps) { args.push("--no-gaps"); const g = String(o.gap_before || "").replace(/\s+/g, ""); if (g) args.push("--gap-before", g); }
-  return finish(await runScript("build_invoice.py", args, files));
+  const r = finish(await runScript("build_invoice.py", args, files));
+  r.pages = pagesOf(r); return r;
 }
 /* the estimate a contract is built from: the saved estimate, or the contract's own changed details */
 async function estimateBytesForContract(job) {
-  if (job.contract && job.contract.details) return (await buildEstimate(job.contract.details)).bytes;
+  if (job.contract && job.contract.details) return (await buildEstimate(job.contract.details, isTwo(job.estimate) || isTwo(job.contract))).bytes;
   const b = job.estimate && await readBytes(await dirAt(job.folder), job.estimate.file);
   if (!b) throw new BuildError("The estimate PDF for this job is missing from its folder, so the contract can't be made.");
   return b;
 }
-async function makeContract(job, cust, order) {
+/* 2 pages: chosen with the checkbox, or carried over from the document it's made from */
+const isTwo = (d) => !!(d && d.pages === 2);
+function twoBox(checked, lockedBy, hint) {
+  return '<label class="check two-page"><input type="checkbox" id="two-page"' + (checked || lockedBy ? " checked" : "") + (lockedBy ? " disabled" : "") + '><span><b>2 pages</b>' +
+    '<span class="hint">' + (lockedBy ? "The " + lockedBy + " is 2 pages, so this will be too." : hint || "For long ones. The totals and signatures move to page 2.") + '</span></span></label>';
+}
+const twoChecked = () => { const b = $("#two-page"); return !!(b && b.checked && !b.disabled); };   // locked = carried over, not a choice
+async function makeContract(job, cust, order, two) {
+  if (two === undefined) two = !!(job.contract && job.contract.chose_two);   // remaking it: keep the choice
   const est = await estimateBytesForContract(job);
-  const r = await buildContract(est, cust, order);
+  const r = await buildContract(est, cust, order, two);
   await saveDoc(job, "contract", r.name, r.bytes);
-  job.contract = Object.assign(job.contract || {}, { customer_no: cust, order_no: order, file: r.name, made: nowIso(), total: r.rep.total, deposit: r.rep.deposit, final_due: r.rep.final_due, warnings: r.rep.warnings || [] });
+  job.contract = Object.assign(job.contract || {}, { customer_no: cust, order_no: order, file: r.name, made: nowIso(), total: r.rep.total, deposit: r.rep.deposit, final_due: r.rep.final_due, warnings: r.rep.warnings || [], pages: r.pages, chose_two: !!two });
   if (!job.estimate) setPeople(job, r.rep.fields && { name: r.rep.fields["Name:"], address: r.rep.fields["Address:"], city_state_zip: r.rep.fields["City/State/Zip:"], phone: r.rep.fields["Phone:"] });
   return r;
 }
@@ -701,7 +723,7 @@ async function makeInvoice(job, o) {
   const r = await buildInvoice(con, o);
   await saveDoc(job, "invoice", r.name, r.bytes);
   r.rep.warnings = (r.rep.warnings || []).filter(w => !/wasn't copied: '[$\s]+'$/.test(w));   // only the "$" signs, which the invoice prints itself
-  job.invoice = Object.assign({}, o, { file: r.name, made: nowIso(), contract_amount: r.rep.contract_amount, received_label: r.rep.money_received !== undefined ? "Money Received" : "Deposit Received", received_amount: r.rep.money_received !== undefined ? r.rep.money_received : r.rep.deposit_received, balance_due: r.rep.balance_due, warnings: r.rep.warnings });
+  job.invoice = Object.assign({}, o, { pages: r.pages, file: r.name, made: nowIso(), contract_amount: r.rep.contract_amount, received_label: r.rep.money_received !== undefined ? "Money Received" : "Deposit Received", received_amount: r.rep.money_received !== undefined ? r.rep.money_received : r.rep.deposit_received, balance_due: r.rep.balance_due, warnings: r.rep.warnings });
   return r;
 }
 
@@ -762,13 +784,16 @@ async function renderPdf(bytes, holder) {
   if (!window.pdfjsLib) { holder.innerHTML = '<p class="ph">The preview isn\'t available, but the PDF is saved.</p>'; return; }
   try {
     const doc = await pdfjsLib.getDocument({ data: bytes.slice(), isEvalSupported: false }).promise;
-    const page = await doc.getPage(1);
-    const want = Math.max(600, Math.min(1400, (holder.clientWidth || 700) * (window.devicePixelRatio || 1)));
-    const vp = page.getViewport({ scale: want / page.getViewport({ scale: 1 }).width });
-    const cv = document.createElement("canvas"); cv.width = Math.round(vp.width); cv.height = Math.round(vp.height);
-    cv.setAttribute("role", "img"); cv.setAttribute("aria-label", "Preview of the PDF");
-    holder.appendChild(cv);
-    await page.render({ canvasContext: cv.getContext("2d"), viewport: vp }).promise;
+    const n = Math.min(doc.numPages, 4);
+    for (let k = 1; k <= n; k++) {                 // 2-page documents show both pages, one under the other
+      const page = await doc.getPage(k);
+      const want = Math.max(600, Math.min(1400, (holder.clientWidth || 700) * (window.devicePixelRatio || 1)));
+      const vp = page.getViewport({ scale: want / page.getViewport({ scale: 1 }).width });
+      const cv = document.createElement("canvas"); cv.width = Math.round(vp.width); cv.height = Math.round(vp.height);
+      cv.setAttribute("role", "img"); cv.setAttribute("aria-label", n > 1 ? "Preview of page " + k + " of " + n : "Preview of the PDF");
+      holder.appendChild(cv);
+      await page.render({ canvasContext: cv.getContext("2d"), viewport: vp }).promise;
+    }
     doc.destroy();
   } catch (_) { holder.innerHTML = '<p class="ph">The preview couldn\'t be drawn, but the PDF is saved.</p>'; }
 }
@@ -776,8 +801,10 @@ async function pdfText(bytes) {
   if (!window.pdfjsLib) return null;
   try {
     const doc = await pdfjsLib.getDocument({ data: bytes.slice(), isEvalSupported: false }).promise;
-    const tc = await (await doc.getPage(1)).getTextContent(); doc.destroy();
-    return tc.items.map(i => i.str).join(" ");
+    let t = "";
+    for (let k = 1; k <= doc.numPages; k++) t += (await (await doc.getPage(k)).getTextContent()).items.map(i => i.str).join(" ") + " ";
+    doc.destroy();
+    return t.trim();
   } catch (_) { return ""; }
 }
 function pickFile(accept) {
@@ -1081,8 +1108,8 @@ async function startFromPdf(kind) {
     setPeople(job, h.fields);
     const fname = kind === "estimate" ? lastNameOf(name, true) + " Estimate.pdf" : lastNameOf(name, false) + " Sales Contract.pdf";
     await saveDoc(job, kind, fname, bytes);
-    if (kind === "estimate") job.estimate = { source: "pdf", details: null, file: fname, made: nowIso(), total: h.total || "", date: h.date || "" };
-    else job.contract = { details: null, source: "pdf", customer_no: h.customer_no || "", order_no: h.order_no || "", file: fname, made: nowIso(), total: h.total || "", deposit: (h.amounts || {}).deposit || "", final_due: (h.amounts || {}).final_due || "" };
+    if (kind === "estimate") job.estimate = { source: "pdf", details: null, file: fname, made: nowIso(), total: h.total || "", date: h.date || "", pages: h.pages === 2 ? 2 : 1 };
+    else job.contract = { details: null, source: "pdf", customer_no: h.customer_no || "", order_no: h.order_no || "", file: fname, made: nowIso(), total: h.total || "", deposit: (h.amounts || {}).deposit || "", final_due: (h.amounts || {}).final_due || "", pages: h.pages === 2 ? 2 : 1 };
     await saveJob(job);
     unbusy();
     openJob(job.id);
@@ -1397,7 +1424,7 @@ async function bulkHand(r, readings, step) {
   const b = await buildEstimate(det);
   const job = await createJob(r.name); setPeople(job, det);
   await saveDoc(job, "estimate", b.name, b.bytes);
-  job.estimate = { source: "typed", details: clone(det), file: b.name, made: nowIso(), total: b.rep.total, date: b.rep.date, warnings: b.rep.warnings || [], needsCheck: true, check: { unsure: rd.unsure, left: rd.left } };
+  job.estimate = { source: "typed", details: clone(det), file: b.name, made: nowIso(), total: b.rep.total, date: b.rep.date, warnings: b.rep.warnings || [], needsCheck: true, check: { unsure: rd.unsure, left: rd.left }, pages: b.pages };
   await savePhoto(job, { name: r.fname, type: r.ftype, bytes: r.bytes });
   await saveJob(job);
   r.job = job.id; r.total = b.rep.total; r.outs = [[b.name, b.bytes]];
@@ -1408,7 +1435,7 @@ async function bulkTyped(r, step) {
   const job = await jobFor(r);
   const fname = lastNameOf(r.name, true) + " Estimate.pdf";
   await saveDoc(job, "estimate", fname, r.bytes);
-  job.estimate = { source: "pdf", details: null, file: fname, made: nowIso(), total: r.amounts.total || "", date: r.amounts.date || "" };
+  job.estimate = { source: "pdf", details: null, file: fname, made: nowIso(), total: r.amounts.total || "", date: r.amounts.date || "", pages: r.h && r.h.pages === 2 ? 2 : 1 };
   await saveJob(job);
   r.job = job.id; r.outs = [[fname, r.bytes]];
   if (B.makeContracts) {
@@ -1423,7 +1450,7 @@ async function bulkContract(r, step) {
   const job = await jobFor(r);
   const fname = lastNameOf(r.name, false) + " Sales Contract.pdf";
   await saveDoc(job, "contract", fname, r.bytes);
-  job.contract = { details: null, source: "pdf", customer_no: r.cust, order_no: r.order, file: fname, made: nowIso(), total: r.amounts.total || "", deposit: r.amounts.deposit || "", final_due: r.amounts.final_due || "" };
+  job.contract = { details: null, source: "pdf", customer_no: r.cust, order_no: r.order, file: fname, made: nowIso(), total: r.amounts.total || "", deposit: r.amounts.deposit || "", final_due: r.amounts.final_due || "", pages: r.h && r.h.pages === 2 ? 2 : 1 };
   if (!job.estimate) setPeople(job, r.h.fields);
   await saveJob(job);
   r.job = job.id; r.outs = [[fname, r.bytes]];
@@ -1441,7 +1468,7 @@ async function bulkInvoice(r, step) {
   const fname = lastNameOf(r.name, false) + " Final Invoice.pdf";
   await saveDoc(job, "invoice", fname, r.bytes);
   const a = r.amounts || {};
-  job.invoice = { source: "pdf", pay: "deposit", received: "", due: "", no_gaps: false, gap_before: "", file: fname, made: nowIso(), contract_amount: a.contract_amount || "", received_label: a.received_label || "Deposit Received", received_amount: a.received_amount || "", balance_due: a.balance_due || "", warnings: [] };
+  job.invoice = { source: "pdf", pay: "deposit", received: "", due: "", no_gaps: false, gap_before: "", file: fname, made: nowIso(), contract_amount: a.contract_amount || "", received_label: a.received_label || "Deposit Received", received_amount: a.received_amount || "", balance_due: a.balance_due || "", warnings: [], pages: r.h && r.h.pages === 2 ? 2 : 1 };
   if (!job.contract && !job.estimate) setPeople(job, r.h.fields);
   await saveJob(job);
   r.job = job.id; r.outs = [[fname, r.bytes]];
@@ -1534,21 +1561,33 @@ Rules:
 - Leave out notes written outside the form's boxes and description area (like "Send specs no pricing" in a top corner); list them in notes_left_out.
 - unsure: list every word or number you could not read with confidence, exactly as you typed it, so the office can check it. Customer names and street names always go here unless they are perfectly clear.
 
+If there is more than one photo, they are the pages of one estimate, in order: read them as one estimate (items continue from one page to the next).
+
 Reply with only this JSON, nothing else:
 {"name":"","address":"","city_state_zip":"","phone":"","windows":"","doors":"","patio_doors":"","other":"","date":"","total":"","items":[{"text":"","price":""}],"unsure":[],"notes_left_out":[]}`;
 
-/* Shrink the photo (or the first page of a PDF scan) to a clear JPEG for reading. */
-async function photoToJpeg(bytes, type) {
-  let canvas;
+/* Shrink the photo (or each page of a PDF scan, up to 3) to clear JPEGs for reading. */
+async function photoToJpegs(bytes, type) {
   if (/pdf/.test(type)) {
     if (!window.pdfjsLib) throw new Error("PDF scans can't be read right now. Use a photo instead.");
     const doc = await pdfjsLib.getDocument({ data: bytes.slice(), isEvalSupported: false }).promise;
-    const page = await doc.getPage(1);
-    const vp = page.getViewport({ scale: 2200 / page.getViewport({ scale: 1 }).height });
-    canvas = document.createElement("canvas"); canvas.width = Math.round(vp.width); canvas.height = Math.round(vp.height);
-    const cx = canvas.getContext("2d"); cx.fillStyle = "#fff"; cx.fillRect(0, 0, canvas.width, canvas.height);
-    await page.render({ canvasContext: cx, viewport: vp }).promise; doc.destroy();
-  } else {
+    const out = [];
+    for (let k = 1; k <= Math.min(doc.numPages, 3); k++) {
+      const page = await doc.getPage(k);
+      const vp = page.getViewport({ scale: 2200 / page.getViewport({ scale: 1 }).height });
+      const canvas = document.createElement("canvas"); canvas.width = Math.round(vp.width); canvas.height = Math.round(vp.height);
+      const cx = canvas.getContext("2d"); cx.fillStyle = "#fff"; cx.fillRect(0, 0, canvas.width, canvas.height);
+      await page.render({ canvasContext: cx, viewport: vp }).promise;
+      out.push(await new Promise((res) => canvas.toBlob(res, "image/jpeg", 0.88)));
+    }
+    doc.destroy();
+    return out;
+  }
+  return [await photoToJpeg(bytes, type)];
+}
+async function photoToJpeg(bytes, type) {
+  let canvas;
+  {
     const bmp = await createImageBitmap(new Blob([bytes], { type: type || "image/jpeg" }), { imageOrientation: "from-image" });
     const s = Math.min(1, 2200 / Math.max(bmp.width, bmp.height));
     canvas = document.createElement("canvas"); canvas.width = Math.round(bmp.width * s); canvas.height = Math.round(bmp.height * s);
@@ -1595,11 +1634,11 @@ async function callApi(key, body) {
   return (j.content || []).filter(c => c.type === "text").map(c => c.text).join("");
 }
 async function readHandwriting(bytes, type) {
-  const jpeg = await photoToJpeg(bytes, type);
+  const jpegs = await photoToJpegs(bytes, type);
   if (inArtifact) {
     const s = await sampleCap();
     if (!s) { sampleP = null; throw new Error(sampleWhy || "Reading handwriting isn't available in this view."); }
-    try { const r = await s(READER_PROMPT, { images: [jpeg], modelTier: "default", cache: false }); return parseReading(r.text); }
+    try { const r = await s(READER_PROMPT, { images: jpegs, modelTier: "default", cache: false }); return parseReading(r.text); }
     catch (e) {
       if (e && e.code === "not_granted") throw new Error("Claude wasn't allowed to read the photo. Try again and choose Allow.");
       if (e && e.code === "rate_limited") throw new Error("Claude is busy or your usage limit was reached. Try again later.");
@@ -1609,9 +1648,10 @@ async function readHandwriting(bytes, type) {
   }
   const key = readerKey();
   if (!key) throw new Error("Add the reader key first, in Settings, under Handwriting reader.");
-  const text = await callApi(key, { model: READER_MODEL, max_tokens: 4000, messages: [{ role: "user", content: [
-    { type: "image", source: { type: "base64", media_type: "image/jpeg", data: await blobToB64(jpeg) } },
-    { type: "text", text: READER_PROMPT }] }] });
+  const imgs = [];
+  for (const j of jpegs) imgs.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: await blobToB64(j) } });
+  const text = await callApi(key, { model: READER_MODEL, max_tokens: 6000, messages: [{ role: "user", content: imgs.concat([
+    { type: "text", text: READER_PROMPT }]) }] });
   return parseReading(text);
 }
 async function testReaderKey(key) { await callApi(key, { model: READER_MODEL, max_tokens: 5, messages: [{ role: "user", content: "Reply with OK." }] }); }
@@ -1641,6 +1681,7 @@ async function viewEditor() {
           '<div class="field"><label for="c-order">Order #</label><input type="text" id="c-order" inputmode="numeric" autocomplete="off" value="' + esc(job.contract.order_no) + '"></div></div>' +
           (canDetails ? '<label class="check"><input type="checkbox" id="c-more"><span><b>Also change the customer details, work or prices</b><span class="hint">For changes the customer asked for.</span></span></label>' : '<p class="hint">This contract was added as a PDF, so only the numbers can be changed here.</p>') : "") +
         '<div id="det" style="display:grid;gap:18px"' + (mode === "contract" ? " hidden" : "") + '></div>' +
+        (mode === "contract" ? twoBox(!!job.contract.chose_two || isTwo(job.contract), isTwo(job.estimate) ? "estimate" : "") : twoBox(mode === "estimate" && isTwo(job.estimate), "", "The total and signature move to page 2. An estimate too long for one page gets 2 pages on its own.")) +
         '<div class="save-bar"><div class="row">' +
           '<button class="btn btn-primary btn-lg" type="button" id="save" data-needs-engine>' + (mode === "new" ? "Create the estimate" : "Save changes") + '</button>' +
           '<button class="btn btn-secondary" type="button" id="cancel">' + (mode === "new" ? "Start over" : "Cancel") + '</button>' +
@@ -1736,12 +1777,12 @@ async function saveEditor(mode, job, det, photo) {
   try {
     if (mode === "new") {
       busy("Creating the estimate…");
-      const r = await buildEstimate(det);
+      const r = await buildEstimate(det, twoChecked());
       busyText("Saving…");
       const j = await createJob(det.name.trim());
       setPeople(j, det);
       await saveDoc(j, "estimate", r.name, r.bytes);
-      j.estimate = { source: "typed", details: clone(det), file: r.name, made: nowIso(), total: r.rep.total, date: r.rep.date, warnings: r.rep.warnings || [] };
+      j.estimate = { source: "typed", details: clone(det), file: r.name, made: nowIso(), total: r.rep.total, date: r.rep.date, warnings: r.rep.warnings || [], pages: r.pages };
       await savePhoto(j, photo);
       await saveJob(j);
       lsSet("mpc-new-draft", null);
@@ -1749,9 +1790,9 @@ async function saveEditor(mode, job, det, photo) {
     }
     if (mode === "estimate") {
       busy("Saving the estimate…");
-      const r = await buildEstimate(det);
+      const r = await buildEstimate(det, twoChecked());
       await saveDoc(job, "estimate", r.name, r.bytes);
-      Object.assign(job.estimate, { details: clone(det), file: r.name, made: nowIso(), total: r.rep.total, date: r.rep.date, warnings: r.rep.warnings || [], needsCheck: false, check: null });
+      Object.assign(job.estimate, { details: clone(det), file: r.name, made: nowIso(), total: r.rep.total, date: r.rep.date, warnings: r.rep.warnings || [], needsCheck: false, check: null, pages: r.pages });
       setPeople(job, det);
       await savePhoto(job, photo);
       await saveJob(job);
@@ -1772,6 +1813,7 @@ async function saveEditor(mode, job, det, photo) {
     if (mode === "contract") {
       const cust = $("#c-cust").value.trim(), order = $("#c-order").value.trim();
       const changeDetails = $("#c-more") && $("#c-more").checked;
+      let two = twoChecked();
       if (!job.estimate) return showError(new Error("This contract was added as a PDF without its estimate, so it can't be rebuilt here."));
       if (changeDetails) {
         const estDet = job.estimate.details;
@@ -1785,16 +1827,16 @@ async function saveEditor(mode, job, det, photo) {
           }
           if (alsoEstimate) {
             busy("Updating the estimate…");
-            const r = await buildEstimate(det);
+            const r = await buildEstimate(det, isTwo(job.estimate));
             await saveDoc(job, "estimate", r.name, r.bytes);
-            Object.assign(job.estimate, { details: clone(det), file: r.name, made: nowIso(), total: r.rep.total, date: r.rep.date });
+            Object.assign(job.estimate, { details: clone(det), file: r.name, made: nowIso(), total: r.rep.total, date: r.rep.date, pages: r.pages });
             job.contract.details = null;
           } else job.contract.details = clone(det);
           setPeople(job, det);
         }
       }
       busy("Saving the sales contract…");
-      await makeContract(job, cust, order);
+      await makeContract(job, cust, order, two);
       await savePhoto(job, photo);
       await saveJob(job); unbusy();
       if (job.invoice) {
@@ -1805,7 +1847,7 @@ async function saveEditor(mode, job, det, photo) {
     }
   } catch (e) { showError(e); }
 }
-const invoiceOpts = (i) => ({ pay: i.pay || "deposit", received: i.received || "", due: i.due || "", no_gaps: !!i.no_gaps, gap_before: i.gap_before || "" });
+const invoiceOpts = (i) => ({ pay: i.pay || "deposit", received: i.received || "", due: i.due || "", no_gaps: !!i.no_gaps, gap_before: i.gap_before || "", two_page: !!i.two_page });
 
 /* ---------- one job, one step at a time */
 const fact = (k, v, cls) => v ? '<div' + (cls ? ' class="' + cls + '"' : "") + '><dt>' + esc(k) + '</dt><dd>' + esc(v) + '</dd></div>' : "";
@@ -1851,6 +1893,7 @@ async function viewJob() {
   if (tab === "estimate") facts = fact("Date", d.date) + fact("Total", $amt(d.total), "total");
   if (tab === "contract") facts = fact("Customer #", d.customer_no) + fact("Order #", d.order_no) + fact("Total", $amt(d.total)) + fact("Deposit", $amt(d.deposit)) + fact("Final Due", $amt(d.final_due), "total");
   if (tab === "invoice") facts = fact("Contract Amount", $amt(d.contract_amount)) + fact(d.received_label || "Deposit Received", $amt(d.received_amount)) + fact("Balance Due", $amt(d.balance_due), "total");
+  if (isTwo(d)) facts = fact("Pages", "2") + facts;
   const canEdit = tab === "estimate" ? d.source === "typed" : tab === "contract" ? !!job.estimate : !!job.contract;
   const note = tab === "estimate" && d.source !== "typed" ? "Added as a PDF, so it can't be changed here."
     : tab === "invoice" && !job.contract ? "Added as a PDF, so it can't be changed here."
@@ -1905,6 +1948,7 @@ function drawMakeContract(job, work) {
   work.innerHTML = '<div class="card panel"><div class="card-head"><span class="section-title">Step 2 of 3</span><h2>Make the sales contract</h2><p class="muted">Type the Customer # and Order # exactly as given, including any zeros at the start.</p></div>' +
     '<div class="field"><label for="m-cust">Customer #</label><input type="text" id="m-cust" inputmode="numeric" autocomplete="off" spellcheck="false" ></div>' +
     '<div class="field"><label for="m-order">Order #</label><input type="text" id="m-order" inputmode="numeric" autocomplete="off" spellcheck="false" ></div>' +
+    twoBox(false, isTwo(job.estimate) ? "estimate" : "") +
     '<button class="btn btn-primary btn-lg btn-block" type="button" id="make" data-needs-engine data-blocked="1">Make the sales contract</button>' +
     '<p class="why" data-engine-why></p></div>' + PLACEHOLDER("The sales contract will show here.");
   const why = () => { const ok = $("#m-cust").value.trim() && $("#m-order").value.trim(); $("#make").dataset.blocked = ok ? "0" : "1"; refreshReadyBits(); };
@@ -1913,7 +1957,7 @@ function drawMakeContract(job, work) {
   $("#make").addEventListener("click", async () => {
     try {
       busy("Making the sales contract…");
-      await makeContract(job, $("#m-cust").value.trim(), $("#m-order").value.trim());
+      await makeContract(job, $("#m-cust").value.trim(), $("#m-order").value.trim(), twoChecked());
       await saveJob(job); unbusy(); openJob(job.id, "contract");
     } catch (e) { showError(e); }
   });
@@ -1926,6 +1970,7 @@ function drawMakeInvoice(job, work, editing) {
   const special = o.pay === "money" || o.no_gaps;
   work.innerHTML = '<div class="card panel"><div class="card-head"><span class="section-title">' + (editing ? "Final Invoice" : "Step 3 of 3") + '</span><h2>' + (editing ? "Make changes to the final invoice" : "Make the final invoice") + '</h2><p class="muted">The Customer #, Order # and amounts come from the sales contract.</p></div>' +
     (job.contract.total ? '<dl class="facts">' + fact("Contract total", $amt(job.contract.total)) + fact("Deposit", $amt(job.contract.deposit)) + fact("Balance due", $amt(job.contract.final_due), "total") + '</dl>' : "") +
+    twoBox(editing && o.two_page, isTwo(job.contract) ? "sales contract" : "") +
     '<details class="more"' + (special ? " open" : "") + '><summary>More options</summary><div>' +
       '<div class="opt"><label class="check"><input type="checkbox" id="pay-money"' + (o.pay === "money" ? " checked" : "") + '><span><b>Part of the job was already paid</b><span class="hint">Shows "Money Received" instead of "Deposit Received", with amounts you type.</span></span></label>' +
         '<div class="grid2" id="money-f"' + (o.pay === "money" ? "" : " hidden") + '><div class="field"><label for="i-rec">Money received</label><div class="money-in"><input type="text" id="i-rec" inputmode="decimal" autocomplete="off" placeholder="12,266.19" value="' + esc(o.received) + '"></div></div>' +
@@ -1936,7 +1981,7 @@ function drawMakeInvoice(job, work, editing) {
     '<button class="btn btn-primary btn-lg btn-block" type="button" id="make" data-needs-engine>' + (editing ? "Save changes" : "Make the final invoice") + '</button>' +
     (editing ? '<button class="btn btn-secondary btn-block" type="button" id="cancel">Cancel</button>' : "") +
     '<p class="why" id="why"></p><p class="why" data-engine-why></p></div>' + PLACEHOLDER(editing ? "The updated invoice will show here." : "The final invoice will show here.");
-  const read = () => ({ pay: $("#pay-money").checked ? "money" : "deposit", received: $("#i-rec").value.trim().replace(/^\$\s*/, ""), due: $("#i-due").value.trim().replace(/^\$\s*/, ""), no_gaps: $("#i-gaps").checked, gap_before: $("#i-gapb").value.trim() });
+  const read = () => ({ pay: $("#pay-money").checked ? "money" : "deposit", received: $("#i-rec").value.trim().replace(/^\$\s*/, ""), due: $("#i-due").value.trim().replace(/^\$\s*/, ""), no_gaps: $("#i-gaps").checked, gap_before: $("#i-gapb").value.trim(), two_page: twoChecked() });
   const why = () => {
     const v = read(); let w = "";
     if (v.pay === "money" && (!MONEY_RE.test(v.received) || !MONEY_RE.test(v.due))) w = "Type the money received and amount due like 1,234.56.";
