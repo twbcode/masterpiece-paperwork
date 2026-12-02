@@ -1,6 +1,6 @@
 // Offline support: keeps a copy of the program so it opens without internet.
 // A new version (new cache name) replaces the old copy the next time the program is opened online.
-const CACHE = "mpc-paperwork-1.2.0";
+const CACHE = "mpc-paperwork-1.1.0";
 const FILES = [
  "./",
  "index.html",
@@ -24,7 +24,6 @@ const FILES = [
  "scripts/build_estimate.py.txt",
  "scripts/build_invoice.py.txt",
  "scripts/mpc_engine.py.txt",
- "scripts/mpc_two.py.txt",
  "icons/icon-192-maskable.png",
  "icons/icon-192.png",
  "icons/icon-512-maskable.png",

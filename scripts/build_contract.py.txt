@@ -214,12 +214,6 @@ def text_only_stream(page, reader, box=None):
                     out.append(([operands[0]], b"Tw")); out.append(([operands[1]], b"Tc")); out.append(([], b"T*"))
                 continue
         out.append((operands, op))
-    if float(page.mediabox.height) > 1000:      # a 2-page estimate (one tall page): leave out empty text blocks
-        try:
-            from mpc_two import _prune
-            out = _prune(out)
-        except ImportError:
-            pass
     cs.operations = out
     return cs.get_data()
 
@@ -371,9 +365,6 @@ def build(est_path, con_path, cust_no, order_no, out_dir):
         # are shrunk a little when the contract's lines are too close together for
         # them, so the text doesn't crowd the line above.
         pitch = (c_rules[-1]["top"] - c_rules[0]["top"]) / max(1, len(c_rules) - 1)
-        if float(C.height) > 1000:     # a 2-page contract (pages stacked): the page break isn't line spacing
-            gaps = sorted(b_["top"] - a_["top"] for a_, b_ in zip(c_rules, c_rules[1:]))
-            pitch = gaps[len(gaps) // 2]
         dsize = max(c["size"] for c in desc)
         bell = all("bellcentennial" in c["fontname"].lower() for c in desc)
         scale = 1.0 if bell else min(1.0, round(pitch / (dsize * 1.16), 3))
@@ -462,8 +453,7 @@ def build(est_path, con_path, cust_no, order_no, out_dir):
             cs_ = [c for c in C.chars if abs(c["top"] - label_word["top"]) < 1 and c["x0"] >= label_word["x0"] - 0.5]
             return H - cs_[0]["matrix"][5]
         def dollar_after(label):
-            off = float(C.height) - 792.0 if float(C.height) > 1000 else 0.0    # 2-page: amounts are on page 2
-            lab = find_label(cw, label, (300, 480 + off, 612, 560 + off))
+            lab = find_label(cw, label, (300, 480, 612, 560))
             d = [c for c in C.chars if c["text"] == "$" and abs(c["top"] - lab["top"]) < 3 and c["x0"] > lab["x0"]]
             if not d:
                 raise Stop(f"'$' after '{label}' not found on contract.")

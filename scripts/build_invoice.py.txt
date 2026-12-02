@@ -197,15 +197,6 @@ def trim_run(operands, op, fontobj, fs, tc, tw, th, tm, ctm, box):
         out.append(FloatObject(round(pend, 4)))
     return out if keep else None
 
-_PRUNE = False      # 2-page invoices (one tall page): leave out text blocks and copies that end up empty
-
-def _pruned(ops):
-    try:
-        from mpc_two import _prune
-    except ImportError:
-        return ops
-    return _prune(ops)
-
 def filtered(content, resources, reader, w, memo, box, tag, ctm=IDENT):
     """Return (bytes, resources) for a copy of `content` that keeps only the
     fill-in text whose starting point lies inside `box` (x0, y0, x1, y1 in the
@@ -248,9 +239,6 @@ def filtered(content, resources, reader, w, memo, box, tag, ctm=IDENT):
             key = (getattr(ref, "idnum", id(xo)), tag, tuple(round(v, 3) for v in ctm))
             if key not in memo:
                 data, res = filtered(xo, xo.get("/Resources"), reader, w, memo, box, tag, _mul(fm, ctm))
-                if _PRUNE and not data.strip():
-                    memo[key] = None
-                    continue
                 s = DecodedStreamObject(); s.set_data(data)
                 s[NameObject("/Type")] = NameObject("/XObject")
                 s[NameObject("/Subtype")] = NameObject("/Form")
@@ -259,8 +247,6 @@ def filtered(content, resources, reader, w, memo, box, tag, ctm=IDENT):
                     s[NameObject("/Matrix")] = xo["/Matrix"].clone(w)
                 s[NameObject("/Resources")] = res
                 memo[key] = w._add_object(s)
-            if memo[key] is None:
-                continue
             new_x[NameObject(name)] = memo[key]
             out.append((operands, op)); continue
         if op == b"q":
@@ -308,7 +294,7 @@ def filtered(content, resources, reader, w, memo, box, tag, ctm=IDENT):
                     out.append(([operands[0]], b"Tw")); out.append(([operands[1]], b"Tc")); out.append(([], b"T*"))
                 continue
         out.append((operands, op))
-    cs.operations = _pruned(out) if _PRUNE else out
+    cs.operations = out
     res = DictionaryObject()
     for k in ("/Font", "/ExtGState", "/ColorSpace", "/Pattern", "/Shading", "/Properties"):
         if k in resources:
@@ -436,8 +422,6 @@ def build(con_path, tpl_path, out_dir, no_gaps=False, gap_before=(), money_recei
     with pdfplumber.open(con_path) as cd, pdfplumber.open(tpl_path) as td:
         C = cd.pages[0]; T = td.pages[0]
         CH = float(C.height)
-        global _PRUNE
-        _PRUNE = CH > 1000
         cw, tw = words(C), words(T)
         if not any("Sales" == x["text"] for x in cw if x["top"] < 60):
             report["warnings"].append("The first PDF doesn't say 'Sales Contract' at the top - check the right files were used.")
@@ -571,12 +555,7 @@ def build(con_path, tpl_path, out_dir, no_gaps=False, gap_before=(), money_recei
         amounts = {}
         for clab, tlab in AMOUNTS:
             cl = find_label(cw, clab, (300, terms["top"], 612, terms["top"] + 90), "sales contract")
-            try:
-                tl = find_label(tw, tlab, what="invoice template")
-            except Stop:                         # a form already changed to say "Money Received" (2-page invoices)
-                if tlab != "Deposit Received":
-                    raise
-                tl = find_label(tw, "Money Received", what="invoice template")
+            tl = find_label(tw, tlab, what="invoice template")
             cd_ = [c for c in C.chars if c["text"] == "$" and abs(c["top"] - cl["top"]) < 4 and c["x0"] > cl["x0"]]
             td_ = [c for c in T.chars if c["text"] == "$" and abs(c["top"] - tl["top"]) < 4 and c["x0"] > tl["x0"]]
             if not td_:
@@ -666,7 +645,7 @@ def build(con_path, tpl_path, out_dir, no_gaps=False, gap_before=(), money_recei
     old = ip.get_contents().get_data()
     cs = DecodedStreamObject(); cs.set_data(b"q\n" + old + b"\nQ\n" + "\n".join(ops).encode())
     ip[NameObject("/Contents")] = w._add_object(cs)
-    if money_received is not None and not any(x["text"] == "Money" for x in tw):
+    if money_received is not None:
         relabel_money_received(w, tpl_path)
 
     os.makedirs(out_dir, exist_ok=True)
