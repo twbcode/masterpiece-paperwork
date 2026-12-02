@@ -245,6 +245,53 @@ dialog .row { justify-content: flex-end; margin-top: 6px; }
 .form-row { display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; align-items: center; padding: 14px; border: 1px solid var(--line); border-radius: 10px; }
 .form-row > div:first-child { min-width: 0; }
 .foot { font-size: 13px; color: var(--faint); text-align: center; }
+
+/* bulk upload */
+.bulk-wrap { display: grid; gap: 18px; max-width: 980px; margin: 0 auto; }
+.bulk-head { display: flex; flex-wrap: wrap; gap: 8px 18px; justify-content: space-between; align-items: flex-end; }
+.bulk-head .card-head { flex: 1 1 420px; }
+.bulk-types { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+@media (max-width: 720px) { .bulk-types { grid-template-columns: minmax(0, 1fr); } }
+.bulk-type { appearance: none; font: inherit; color: inherit; text-align: left; cursor: pointer; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); box-shadow: var(--shadow); padding: 20px; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 16px; align-items: start; transition: border-color .15s, background .15s; }
+.bulk-type:hover { border-color: var(--accent); background: var(--accent-soft); }
+.bulk-type .bt-t { display: grid; gap: 4px; }
+.bulk-type b { font-size: 17px; }
+.bt-files { font-size: 12.5px; font-weight: 600; color: var(--accent); text-transform: uppercase; letter-spacing: .04em; margin-top: 2px; }
+.bulk-drop { padding: 30px 16px; }
+.bulk-drop.over { border-color: var(--accent); background: var(--accent-soft); }
+.bulk-opts { padding: 18px 20px; gap: 12px; }
+.fill-row { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; padding-left: 30px; }
+.fill-row input { width: 170px; flex: 0 1 170px; }
+.bulk-list { list-style: none; margin: 0; padding: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); box-shadow: var(--shadow); overflow: hidden; }
+.bulk-row { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 14px; align-items: start; padding: 14px 16px; }
+.bulk-row + .bulk-row { border-top: 1px solid var(--line); }
+.bulk-row.error, .bulk-row.failed { background: color-mix(in srgb, var(--bad-bg) 45%, var(--surface)); }
+.b-num { width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--line-strong); display: grid; place-items: center; font-size: 13px; font-weight: 700; color: var(--muted); margin-top: 1px; }
+.b-thumb { width: 40px; height: 52px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); }
+.b-main { display: grid; gap: 4px; min-width: 0; }
+.b-name { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; }
+.b-name b { font-size: 16px; }
+.b-file { font-size: 13px; color: var(--faint); overflow-wrap: anywhere; }
+.b-facts { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.b-err { font-size: 14px; color: var(--bad); }
+.b-warn { font-size: 14px; color: var(--warn); background: var(--warn-bg); border-radius: 8px; padding: 6px 10px; justify-self: start; }
+.b-nums { display: grid; grid-template-columns: repeat(2, minmax(0, 200px)); gap: 10px; margin-top: 4px; }
+.b-nums label { font-size: 13px; }
+.b-match { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.b-match select { font: inherit; font-size: 14px; padding: 5px 8px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--ink); }
+.b-side { display: flex; gap: 8px; align-items: center; justify-content: flex-end; }
+.b-side .x { margin-top: 0; }
+.status.bad { background: var(--bad-bg); color: var(--bad); }
+.status .spin.sm, .spin.sm { width: 12px; height: 12px; border-width: 2px; vertical-align: -1px; margin-right: 6px; }
+.btn-sm { font-size: 14px; padding: 6px 12px; }
+.bulk-bar { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: center; justify-content: space-between; background: color-mix(in srgb, var(--surface) 94%, transparent); backdrop-filter: blur(6px); border: 1px solid var(--line); border-radius: var(--r); box-shadow: var(--shadow-lg); padding: 14px 18px; }
+.bulk-bar > div:first-child { display: grid; gap: 2px; min-width: 0; flex: 1 1 260px; }
+.bulk-prog { display: grid !important; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; align-items: center; flex: 1 1 100% !important; }
+.bulk-prog > div { display: grid; }
+.bar-track { grid-column: 1 / -1; height: 8px; border-radius: 99px; background: var(--subtle); overflow: hidden; margin-top: 6px; }
+.bar-track span { display: block; height: 100%; background: var(--accent); border-radius: 99px; transition: width .3s; }
+.bulk-done { border-color: color-mix(in srgb, var(--good) 35%, var(--line)); }
+@media (max-width: 640px) { .bulk-row { grid-template-columns: 32px minmax(0, 1fr); } .b-side { grid-column: 2; justify-content: flex-start; } .b-nums { grid-template-columns: 1fr 1fr; } .fill-row { padding-left: 0; } .bulk-bar .btn { width: 100%; } }
 </style>
 
 <header class="bar">
@@ -271,7 +318,7 @@ dialog .row { justify-content: flex-end; margin-top: 6px; }
 (() => {
 "use strict";
 /* ================================================================ basics */
-const APP_VERSION = "1.0.13";
+const APP_VERSION = "1.1.0";
 const ROOT_NAME = "Masterpiece Paperwork";
 const JOB_FILE = "job details.json";
 const OLDER = "Older versions";
@@ -384,7 +431,13 @@ function whenReady() {
   if (engine.failMessage) return Promise.reject(new BuildError("The paperwork tools couldn't start. Close the program and open it again."));
   return new Promise(res => readyWaiters.push(res));
 }
-function post(msg, files) {
+let engineQueue = Promise.resolve();
+function post(msg, files) {          // one job at a time: the engine's working folders are shared
+  const p = engineQueue.then(() => postNow(msg, files));
+  engineQueue = p.catch(() => {});
+  return p;
+}
+function postNow(msg, files) {
   return new Promise((resolve) => {
     const id = ++engine.seq; engine.pending.set(id, resolve);
     const copy = {}; const transfer = [];
@@ -647,7 +700,8 @@ async function makeInvoice(job, o) {
   if (!con) throw new BuildError("The sales contract PDF for this job is missing from its folder, so the invoice can't be made.");
   const r = await buildInvoice(con, o);
   await saveDoc(job, "invoice", r.name, r.bytes);
-  job.invoice = Object.assign({}, o, { file: r.name, made: nowIso(), contract_amount: r.rep.contract_amount, received_label: r.rep.money_received !== undefined ? "Money Received" : "Deposit Received", received_amount: r.rep.money_received !== undefined ? r.rep.money_received : r.rep.deposit_received, balance_due: r.rep.balance_due, warnings: r.rep.warnings || [] });
+  r.rep.warnings = (r.rep.warnings || []).filter(w => !/wasn't copied: '[$\s]+'$/.test(w));   // only the "$" signs, which the invoice prints itself
+  job.invoice = Object.assign({}, o, { file: r.name, made: nowIso(), contract_amount: r.rep.contract_amount, received_label: r.rep.money_received !== undefined ? "Money Received" : "Deposit Received", received_amount: r.rep.money_received !== undefined ? r.rep.money_received : r.rep.deposit_received, balance_due: r.rep.balance_due, warnings: r.rep.warnings });
   return r;
 }
 
@@ -682,17 +736,18 @@ async function showError(err, title) {
   await ask({ title: title || "That didn't work", text: (err && err.message) || String(err), html: details, buttons: [{ label: "OK", value: true, kind: "btn-primary" }] });
 }
 let downloadsP = null;
-async function offerFile(name, bytes) {
+async function offerFile(name, bytes, mime) {
+  mime = mime || "application/pdf";
   if (inArtifact) {
     if (!downloadsP) downloadsP = window.claude.use("downloads").catch(() => null);
     const d = await downloadsP;
     if (!d) return showError(new Error("Saving a copy isn't available in this preview."));
-    try { await d.save({ filename: name, data: new Blob([bytes], { type: "application/pdf" }) }); }
+    try { await d.save({ filename: name, data: new Blob([bytes], { type: mime }) }); }
     catch (e) { if (!e || e.code !== "declined") showError(new Error("The file couldn't be saved here (" + ((e && e.code) || "error") + ").")); }
     return;
   }
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" })); a.download = name;
+  a.href = URL.createObjectURL(new Blob([bytes], { type: mime })); a.download = name;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
@@ -729,6 +784,14 @@ function pickFile(accept) {
   return new Promise((resolve) => {
     const i = document.createElement("input"); i.type = "file"; i.accept = accept; i.style.display = "none";
     i.addEventListener("change", () => { resolve(i.files[0] || null); i.remove(); });
+    document.body.appendChild(i); i.click();
+  });
+}
+function pickFiles(accept) {
+  return new Promise((resolve) => {
+    const i = document.createElement("input"); i.type = "file"; i.accept = accept; i.multiple = true; i.style.display = "none";
+    i.addEventListener("change", () => { resolve([...i.files]); i.remove(); });
+    i.addEventListener("cancel", () => { resolve([]); i.remove(); });
     document.body.appendChild(i); i.click();
   });
 }
@@ -863,10 +926,10 @@ function go(name, opts) { current = Object.assign({ name }, opts || {}); render(
 function render() {
   $("#go-settings").hidden = !Store.root || ["setup", "permission", "forms"].includes(current.name);
   setFoot();
-  ({ setup: viewSetup, permission: viewPermission, forms: viewForms, home: viewHome, newjob: viewNewJob, editor: viewEditor, job: viewJob, settings: viewSettings })[current.name]();
+  ({ setup: viewSetup, permission: viewPermission, forms: viewForms, home: viewHome, newjob: viewNewJob, bulk: viewBulk, editor: viewEditor, job: viewJob, settings: viewSettings })[current.name]();
 }
-$("#go-home").addEventListener("click", () => { if (Store.root) go("home"); });
-$("#go-settings").addEventListener("click", () => go("settings"));
+$("#go-home").addEventListener("click", () => { if (Store.root && !bulkBusy()) go("home"); });
+$("#go-settings").addEventListener("click", () => { if (!bulkBusy()) go("settings"); });
 const backBtn = (label) => '<button class="btn btn-text back" type="button" id="back">← ' + esc(label) + '</button>';
 const ARROW = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
 const CHECK = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
@@ -936,13 +999,16 @@ function viewHome() {
   view.innerHTML =
     '<div class="page-head"><h2>Jobs</h2><div class="row">' +
     (JOBS.length ? '<div class="search">' + SEARCH_ICO + '<input type="search" id="q" placeholder="Search jobs" aria-label="Search jobs" value="' + esc(current.q || "") + '"></div>' : "") +
+    '<button class="btn btn-secondary btn-lg" type="button" id="bulk">' + STACK + 'Bulk upload</button>' +
     '<button class="btn btn-primary btn-lg" type="button" id="new">+ New job</button></div></div><div id="list" style="display:grid;gap:22px"></div>';
   $("#new").addEventListener("click", () => go("newjob"));
+  $("#bulk").addEventListener("click", () => go("bulk"));
   if ($("#q")) $("#q").addEventListener("input", (e) => { current.q = e.target.value; drawList(); });
   drawList();
 }
 function jobStatus(j) {
   if (j.invoice) return ["Complete", "s3"];
+  if (j.estimate && j.estimate.needsCheck && !j.contract) return ["Check the estimate", "s1"];
   if (j.contract) return ["Needs final invoice", "s2"];
   if (j.estimate) return ["Needs sales contract", "s1"];
   return ["Not started", "s0"];
@@ -952,8 +1018,9 @@ function drawList() {
   const jobs = JOBS.filter(j => !q || [j.name, j.address, j.city, j.phone, j.contract && j.contract.customer_no, j.contract && j.contract.order_no].join(" ").toLowerCase().includes(q));
   const list = $("#list");
   if (!JOBS.length) {
-    list.innerHTML = '<div class="empty"><h3>No jobs yet</h3><p class="muted">Start with a handwritten estimate. The program walks you through the sales contract and final invoice after it.</p><button class="btn btn-primary" type="button" id="new2">+ New job</button></div>';
+    list.innerHTML = '<div class="empty"><h3>No jobs yet</h3><p class="muted">Start with a handwritten estimate. The program walks you through the sales contract and final invoice after it.</p><button class="btn btn-primary" type="button" id="new2">+ New job</button><p class="hint">Have a stack of paperwork already? <button class="btn btn-text" type="button" id="bulk2" style="padding:0">Use bulk upload</button></p></div>';
     $("#new2").addEventListener("click", () => go("newjob"));
+    $("#bulk2").addEventListener("click", () => go("bulk"));
     return;
   }
   if (!jobs.length) { list.innerHTML = '<div class="empty"><p class="muted">No jobs match "' + esc(current.q) + '".</p></div>'; return; }
@@ -974,7 +1041,7 @@ function drawList() {
   $$(".job-del", list).forEach(b => b.addEventListener("click", () => { const j = JOBS.find(x => x.id === b.dataset.del); if (j) deleteJob(j); }));
 }
 const TRASH = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg>';
-function nextStep(job) { return !job.estimate && !job.contract ? "estimate" : !job.contract ? "contract" : !job.invoice ? "invoice" : "invoice"; }
+function nextStep(job) { return job.invoice ? "invoice" : job.estimate && job.estimate.needsCheck && !job.contract ? "estimate" : !job.estimate && !job.contract ? "estimate" : !job.contract ? "contract" : "invoice"; }
 function openJob(id, tab) {
   const job = JOBS.find(j => j.id === id); if (!job) return go("home");
   go("job", { id, tab: tab || nextStep(job) });
@@ -991,8 +1058,10 @@ function viewNewJob() {
       '<p class="section-title" style="margin-top:14px">Already have a typed PDF?</p>' +
       '<button class="start-alt" type="button" id="s-est"><b>Start from a typed estimate PDF</b><span class="muted small">Go straight to the sales contract.</span></button>' +
       '<button class="start-alt" type="button" id="s-con"><b>Start from a sales contract PDF</b><span class="muted small">Go straight to the final invoice.</span></button>' +
-    '</div><p class="why" data-engine-why></p></div></div>';
+    '</div><p class="hint" style="text-align:center">Have several customers\' paperwork at once? <button class="btn btn-text" type="button" id="s-bulk" style="padding:0">Use bulk upload</button></p>' +
+    '<p class="why" data-engine-why></p></div></div>';
   $("#back").addEventListener("click", () => go("home"));
+  $("#s-bulk").addEventListener("click", () => go("bulk"));
   $("#s-type").addEventListener("click", () => go("editor", { mode: "new" }));
   $("#s-est").addEventListener("click", () => startFromPdf("estimate"));
   $("#s-con").addEventListener("click", () => startFromPdf("contract"));
@@ -1013,11 +1082,403 @@ async function startFromPdf(kind) {
     const fname = kind === "estimate" ? lastNameOf(name, true) + " Estimate.pdf" : lastNameOf(name, false) + " Sales Contract.pdf";
     await saveDoc(job, kind, fname, bytes);
     if (kind === "estimate") job.estimate = { source: "pdf", details: null, file: fname, made: nowIso(), total: h.total || "", date: h.date || "" };
-    else job.contract = { details: null, source: "pdf", customer_no: h.customer_no || "", order_no: h.order_no || "", file: fname, made: nowIso(), total: h.total || "" };
+    else job.contract = { details: null, source: "pdf", customer_no: h.customer_no || "", order_no: h.order_no || "", file: fname, made: nowIso(), total: h.total || "", deposit: (h.amounts || {}).deposit || "", final_due: (h.amounts || {}).final_due || "" };
     await saveJob(job);
     unbusy();
     openJob(job.id);
   } catch (e) { showError(e); }
+}
+
+/* ================================================================ bulk upload: many customers' paperwork at once */
+/* Each file becomes its own job (or goes into the matching job that's already here), exactly like a
+   job made one at a time, so it can be opened and worked on afterward. */
+const STACK = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3h9l3 3v11H8z"/><path d="M5 7v13h11"/></svg>';
+const BULK_TYPES = {
+  hand: { title: "Handwritten estimates", files: "Photos or scanned PDFs", accept: "image/*,application/pdf,.pdf", one: "photo", many: "photos",
+    desc: "Each photo is read and typed onto the estimate form. Check each one against its photo afterward.",
+    icon: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>' },
+  typed: { title: "Typed estimates", files: "PDFs", accept: "application/pdf,.pdf", kind: "estimate", one: "estimate", many: "estimates",
+    desc: "Adds a job for each estimate. You can make the sales contracts at the same time.",
+    icon: '<path d="M6 2h9l5 5v15H6z"/><path d="M14 2v6h6"/><path d="M9 13h7M9 17h5"/>' },
+  contract: { title: "Sales contracts", files: "PDFs", accept: "application/pdf,.pdf", kind: "contract", one: "sales contract", many: "sales contracts",
+    desc: "Adds a job for each contract and makes the final invoices.",
+    icon: '<path d="M6 2h9l5 5v15H6z"/><path d="M14 2v6h6"/><path d="M9 17c1.5-2 2.5-2 3.5 0s2 2 3.5 0"/>' },
+  invoice: { title: "Final invoices", files: "PDFs", accept: "application/pdf,.pdf", kind: "invoice", one: "final invoice", many: "final invoices",
+    desc: "Adds each customer's final invoice to the jobs list, so all their paperwork is in one place.",
+    icon: '<path d="M6 2h9l5 5v15H6z"/><path d="M14 2v6h6"/><path d="M9.5 14.5l2 2 4-4.5"/>' },
+};
+const KIND_WORD = { estimate: "an estimate", contract: "a sales contract", invoice: "a final invoice" };
+let B = null;                         // the bulk upload on screen (kept while jobs are opened from it)
+const bulkFresh = () => ({ type: null, rows: [], seq: 0, running: false, done: false, makeContracts: false, makeInvoices: true, readerOk: null });
+const bulkBusy = () => !!(B && B.running);
+window.addEventListener("beforeunload", (e) => { if (bulkBusy()) { e.preventDefault(); e.returnValue = ""; } });
+
+/* ---------- numbers and checks */
+const digitsOnly = (s) => String(s || "").replace(/\D/g, "");
+function countUp(start, k) {                         // "00531851" + 2 -> "00531853", keeping the zeros at the start
+  const t = String(start || "").trim(); if (!/^\d+$/.test(t)) return "";
+  const n = (BigInt(t) + BigInt(k)).toString();
+  return n.length < t.length ? "0".repeat(t.length - n.length) + n : n;
+}
+const centsOf = (v) => { const c = parseMoney(v); return c === null || isNaN(c) ? null : c; };
+const sameLast = (a, b) => lastNameOf(a || "", true).toLowerCase() === lastNameOf(b || "", true).toLowerCase();
+/* a job that's already here with the same Customer # and Order # (and the same last name) */
+function matchJob(r) {
+  const c = digitsOnly(r.cust), o = digitsOnly(r.order);
+  if (!c || !o) return null;
+  return JOBS.find(j => { const n = j.contract || j.invoice; return n && digitsOnly(n.customer_no) === c && digitsOnly(n.order_no) === o && sameLast(j.name, r.name); }) || null;
+}
+/* the warnings shown on a row before anything is made */
+function rowChecks(r) {
+  const w = [], t = B.type, others = B.rows.filter(x => x !== r && x.status !== "error");
+  if (t === "contract") {
+    const T = centsOf(r.amounts.total), D = centsOf(r.amounts.deposit), F = centsOf(r.amounts.final_due);
+    if (T === null) w.push("The contract's Total couldn't be read.");
+    else if (D !== null && F !== null && D + F !== T) w.push("Deposit + Final Due ($" + money(D + F) + ") doesn't equal the Total ($" + money(T) + ").");
+  }
+  if (t === "invoice") {
+    const A = centsOf(r.amounts.contract_amount), R = centsOf(r.amounts.received_amount), D = centsOf(r.amounts.balance_due);
+    if (A !== null && R !== null && D !== null && R + D !== A) w.push(r.amounts.received_label + " + Balance Due ($" + money(R + D) + ") doesn't equal the Contract Amount ($" + money(A) + ").");
+  }
+  if (t !== "hand" && (t !== "typed" || B.makeContracts)) {
+    for (const [key, label] of [["cust", "Customer #"], ["order", "Order #"]]) {
+      const v = digitsOnly(r[key]); if (!v) continue;
+      const twin = others.find(x => digitsOnly(x[key]) === v);
+      if (twin) w.push("Same " + label + " as " + (twin.name || "another file") + " in this upload.");
+      else {
+        const j = JOBS.find(j => { const n = j.contract || j.invoice; return n && digitsOnly(n[key === "cust" ? "customer_no" : "order_no"]) === v && !(r.match && r.match.id === j.id); });
+        if (j) w.push("Same " + label + " as " + j.name + ", already in your jobs.");
+      }
+      // a number with more or fewer digits than the others (an extra digit typed by mistake)
+      const lens = others.map(x => digitsOnly(x[key]).length).filter(Boolean)
+        .concat(JOBS.map(j => { const n = j.contract || j.invoice; return n ? digitsOnly(n[key === "cust" ? "customer_no" : "order_no"]).length : 0; }).filter(Boolean));
+      if (lens.length >= 2) {
+        const freq = {}; lens.forEach(l => freq[l] = (freq[l] || 0) + 1);
+        const usual = +Object.keys(freq).sort((a, b) => freq[b] - freq[a])[0];
+        if (v.length !== usual && freq[usual] >= 2) w.push("The " + label + " has " + v.length + " digits; the others have " + usual + ". Check it for a typo.");
+      }
+    }
+  }
+  return w;
+}
+function rowBlocked(r) {
+  if (B.type === "typed" && B.makeContracts && (!String(r.cust || "").trim() || !String(r.order || "").trim())) return "Add the Customer # and Order #.";
+  return "";
+}
+
+/* ---------- adding files */
+async function bulkAdd(files) {
+  if (!B || !B.type || B.running || B.done) return;
+  const T = BULK_TYPES[B.type];
+  const added = [];
+  for (const f of files) {
+    const r = { id: ++B.seq, fname: f.name, ftype: f.type || (isPdf(f) ? "application/pdf" : ""), bytes: null, status: "reading", msg: "", warn: [], name: "", cust: "", order: "", amounts: {}, h: null, match: null, attach: true, job: null, outs: [], thumb: "" };
+    if (B.type === "hand" ? !(isPdf(f) || /^image\//.test(f.type) || /\.(jpe?g|png|heic|webp)$/i.test(f.name)) : !isPdf(f)) {
+      r.status = "error"; r.msg = B.type === "hand" ? "This isn't a photo or a PDF." : "This isn't a PDF.";
+    }
+    B.rows.push(r); added.push([r, f]);
+  }
+  drawBulk();
+  for (const [r, f] of added) {
+    if (r.status === "error") continue;
+    try { r.bytes = new Uint8Array(await f.arrayBuffer()); }
+    catch (e) { r.status = "error"; r.msg = "The file couldn't be opened. If it's in an email or a zipped folder, save it to the Desktop first."; drawBulk(); continue; }
+    if (B.type === "hand") {
+      r.status = "ready"; r.msg = "Ready to read";
+      if (!isPdf({ name: r.fname, type: r.ftype })) r.thumb = URL.createObjectURL(new Blob([r.bytes], { type: r.ftype || "image/jpeg" }));
+      drawBulk(); continue;
+    }
+    try {
+      const h = await readHeader(r.bytes);
+      if (!B || !B.rows.includes(r)) continue;                       // removed while reading
+      r.h = h;
+      if (h.error && !h.kind) throw new Error("It couldn't be read. Is it a Masterpiece form saved as a PDF?");
+      if (h.kind && h.kind !== T.kind) { r.status = "error"; r.msg = "This is " + KIND_WORD[h.kind] + ", not " + KIND_WORD[T.kind] + ". Upload it under " + BULK_TYPES[{ estimate: "typed", contract: "contract", invoice: "invoice" }[h.kind]].title + "."; drawBulk(); continue; }
+      if (!h.kind) { r.status = "error"; r.msg = "This doesn't look like a Masterpiece " + T.one + "."; drawBulk(); continue; }
+      r.name = (h.fields && h.fields.name) || "";
+      if (!r.name) { r.status = "error"; r.msg = "The customer's name couldn't be read from it."; drawBulk(); continue; }
+      r.cust = h.customer_no || ""; r.order = h.order_no || ""; r.amounts = h.amounts || {};
+      r.addr = [h.fields.address, h.fields.city_state_zip].filter(Boolean).join(", ");
+      if (B.type === "typed") r.amounts = { total: h.total || "", date: h.date || "" };
+      r.match = B.type === "contract" || B.type === "invoice" ? matchJob(r) : null;
+      r.status = "ready";
+    } catch (e) { r.status = "error"; r.msg = (e && e.message) || "It couldn't be read."; }
+    drawBulk();
+  }
+}
+
+/* ---------- the page */
+function viewBulk() {
+  if (!B) B = bulkFresh();
+  view.innerHTML = '<div id="bulk-top"></div><div id="bulk-body"></div>';
+  drawBulk();
+}
+function drawBulk() {
+  if (current.name !== "bulk" || !$("#bulk-body")) return;
+  const top = $("#bulk-top"), body = $("#bulk-body");
+  if (!B.type) {                                    // step 1: what's being uploaded
+    top.innerHTML = backBtn("All jobs");
+    body.innerHTML = '<div class="bulk-wrap"><div class="card-head"><h2>Bulk upload</h2><p class="muted">Add several customers\' paperwork at once. Each file becomes its own job in the jobs list, and you can open any of them afterward to keep working on it.</p></div>' +
+      '<p class="section-title">What are you uploading?</p><div class="bulk-types">' +
+      Object.entries(BULK_TYPES).map(([k, t]) => '<button class="bulk-type" type="button" data-btype="' + k + '"><span class="start-ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + t.icon + '</svg></span>' +
+        '<span class="bt-t"><b>' + esc(t.title) + '</b><span class="muted small">' + esc(t.desc) + '</span><span class="bt-files">' + esc(t.files) + '</span></span></button>').join("") +
+      '</div></div>';
+    $("#back").addEventListener("click", () => go("home"));
+    $$("[data-btype]").forEach(b => b.addEventListener("click", () => {
+      B.type = b.dataset.btype;
+      const pick = pickFiles(BULK_TYPES[B.type].accept);      // open the file chooser right away (same click)
+      drawBulk();
+      pick.then(fs => { if (fs.length) bulkAdd(fs); });
+    }));
+    return;
+  }
+  const T = BULK_TYPES[B.type];
+  const live = B.rows.filter(r => r.status !== "error");
+  const reading = B.rows.some(r => r.status === "reading");
+  const ready = live.filter(r => r.status === "ready" && !rowBlocked(r));
+  const blocked = live.filter(r => r.status === "ready" && rowBlocked(r));
+  const errs = B.rows.filter(r => r.status === "error");
+  const doneRows = B.rows.filter(r => r.status === "done"), failed = B.rows.filter(r => r.status === "failed");
+  for (const r of live) if (r.status === "ready") r.warn = rowChecks(r);
+
+  top.innerHTML = B.running ? "" : backBtn("All jobs");
+  let h = '<div class="bulk-wrap"><div class="bulk-head"><div class="card-head"><span class="section-title">Bulk upload</span><h2>' + esc(T.title) + '</h2><p class="muted">' + esc(T.desc) + '</p></div>' +
+    (!B.running && !B.done ? '<button class="btn btn-text" type="button" id="b-type">Change what you\'re uploading</button>' : "") + '</div>';
+
+  if (B.done) {
+    const made = doneRows.length;
+    const what = B.type === "hand" ? "estimate" : B.type === "typed" ? (B.makeContracts ? "sales contract" : "estimate") : B.type === "contract" ? (B.makeInvoices ? "final invoice" : "sales contract") : "final invoice";
+    const verb = B.type === "hand" || (B.type === "typed" && B.makeContracts) || (B.type === "contract" && B.makeInvoices) ? "made" : "added";
+    h += '<div class="card bulk-done"><div class="card-head"><span class="done-badge">' + CHECK + ' Finished</span><h3>' + made + " " + what + (made === 1 ? "" : "s") + " " + verb + (failed.length ? ", " + failed.length + " didn't work" : "") + '</h3>' +
+      '<p class="muted">' + (made ? "They're in the jobs list now. Open any job below to look at it or keep working on it." : "Nothing was made. See the reasons below.") +
+      (B.type === "hand" && made ? " Check each estimate against its photo; the jobs list shows them as <b>Check the estimate</b> until you do." : "") + '</p></div>' +
+      '<div class="row">' + (made ? '<button class="btn btn-primary" type="button" id="b-zip">Download all (' + B.rows.reduce((n, r) => n + r.outs.length, 0) + ' PDFs in a ZIP)</button>' : "") +
+      '<button class="btn btn-secondary" type="button" id="b-home">Go to all jobs</button><button class="btn btn-secondary" type="button" id="b-again">Start another bulk upload</button></div></div>';
+  } else if (!B.running) {
+    h += '<label class="drop bulk-drop" id="b-drop"><input type="file" id="b-in" multiple accept="' + T.accept + '"><span class="start-ico" style="margin-bottom:6px">' + STACK.replace('style="margin-right:6px"', "") + '</span>' +
+      '<b>' + (B.rows.length ? "Add more " + T.many : "Drag the " + T.many + " here, or click to choose them") + '</b><span class="hint">' + esc(T.files) + '. Choose as many as you like.</span></label>';
+  }
+
+  // options
+  if (!B.done && live.length) {
+    if (B.type === "typed") h += '<div class="card bulk-opts"><label class="check"><input type="checkbox" id="b-mk"' + (B.makeContracts ? " checked" : "") + (B.running ? " disabled" : "") + '><span><b>Also make the sales contracts</b><span class="hint">Type each estimate\'s Customer # and Order # below, exactly as given.</span></span></label>' +
+      (B.makeContracts && !B.running ? '<div class="fill-row"><span class="hint">Numbers that count up? Fill them in order:</span><input type="text" id="f-cust" inputmode="numeric" placeholder="First Customer #" aria-label="First Customer #"><input type="text" id="f-order" inputmode="numeric" placeholder="First Order #" aria-label="First Order #"><button class="btn btn-secondary" type="button" id="f-go">Fill in</button></div>' : "") + '</div>';
+    if (B.type === "contract") h += '<div class="card bulk-opts"><label class="check"><input type="checkbox" id="b-mi"' + (B.makeInvoices ? " checked" : "") + (B.running ? " disabled" : "") + '><span><b>Make the final invoices</b><span class="hint">Each invoice uses its contract\'s Total, Deposit and Final Due. Untick to only add the contracts.</span></span></label></div>';
+    if (B.type === "hand" && !B.running) h += B.readerOk === false
+      ? '<div class="note bad"><b>The handwriting reader isn\'t set up</b><span>' + esc(inArtifact ? (sampleWhy || "Claude can't read photos in this view.") : "Add the reader key in Settings, under Handwriting reader, then come back.") + '</span></div>'
+      : '<p class="hint">Reading takes about 20–30 seconds per photo. The photos are read a few at a time.</p>';
+  }
+
+  // the files
+  if (B.rows.length) {
+    h += '<ol class="bulk-list">' + B.rows.map((r, i) => bulkRow(r, i)).join("") + '</ol>';
+  }
+
+  // action bar
+  if (!B.done && B.rows.length) {
+    const n = ready.length, inJobs = ready.filter(r => r.match && r.attach).length;
+    let label;
+    if (B.type === "hand") label = "Read and create " + n + " estimate" + (n === 1 ? "" : "s");
+    else if (B.type === "typed") label = B.makeContracts ? "Add " + n + " estimate" + (n === 1 ? "" : "s") + " and make the sales contracts" : "Add " + n + " estimate" + (n === 1 ? "" : "s");
+    else if (B.type === "contract") label = B.makeInvoices ? "Make " + n + " final invoice" + (n === 1 ? "" : "s") : "Add " + n + " sales contract" + (n === 1 ? "" : "s");
+    else label = "Add " + n + " final invoice" + (n === 1 ? "" : "s");
+    const why = !engine.ready && B.type !== "hand" ? "" : reading ? "Reading the files…" : blocked.length ? blocked.length + " still need" + (blocked.length === 1 ? "s" : "") + " a Customer # and Order #." : !n ? "Nothing ready to process." : B.type === "hand" && B.readerOk === false ? "Set up the handwriting reader first." : "";
+    const sub = B.running ? "" : (n ? (n - inJobs) + " new job" + (n - inJobs === 1 ? "" : "s") + (inJobs ? ", " + inJobs + " added to jobs already here" : "") + "." : "") + (errs.length ? " " + errs.length + " can't be used and will be skipped." : "");
+    const doneN = doneRows.length + failed.length, total = B.rows.filter(r => ["working", "done", "failed", "queued"].includes(r.status)).length;
+    h += '<div class="bulk-bar">' + (B.running
+      ? '<div class="bulk-prog"><span class="spin"></span><div><b>Working on ' + Math.min(doneN + 1, total) + ' of ' + total + '…</b><span class="hint">Keep this page open until it\'s done.</span></div><div class="bar-track" role="progressbar" aria-valuemin="0" aria-valuemax="' + total + '" aria-valuenow="' + doneN + '"><span style="width:' + Math.round(100 * doneN / Math.max(1, total)) + '%"></span></div></div>'
+      : '<div><b>' + (n ? n + " ready" : "Not ready yet") + '</b><span class="hint">' + esc(why || sub) + '</span><span class="why" data-engine-why></span></div><button class="btn btn-primary btn-lg" type="button" id="b-go" data-needs-engine' + (why ? ' data-blocked="1"' : "") + '>' + esc(label) + '</button>') + '</div>';
+  }
+  h += '</div>';
+  body.innerHTML = h;
+  wireBulk();
+  refreshReadyBits();
+}
+function money$(v) { return v ? (/\d/.test(v) ? "$" + v : v) : "—"; }
+function bulkRow(r, i) {
+  const st = { reading: ["Reading…", "s0", true], ready: [rowBlocked(r) ? "Needs numbers" : B.type === "hand" ? "Ready to read" : "Ready", rowBlocked(r) ? "s1" : "s0"], queued: ["Waiting", "s0"], working: [r.msg || "Working…", "s0", true],
+    done: ["Done", "s3"], failed: ["Didn't work", "bad"], error: ["Can't use", "bad"] }[r.status];
+  let facts = "";
+  if (B.type === "typed") facts = [r.addr, r.amounts.total && "Total " + money$(r.amounts.total), r.amounts.date && "Dated " + r.amounts.date].filter(Boolean).join(" · ");
+  if (B.type === "contract") facts = ["Customer # " + (r.cust || "—"), "Order # " + (r.order || "—"), "Total " + money$(r.amounts.total), "Deposit " + money$(r.amounts.deposit), "Final Due " + money$(r.amounts.final_due)].join(" · ");
+  if (B.type === "invoice") facts = ["Customer # " + (r.cust || "—"), "Order # " + (r.order || "—"), "Contract Amount " + money$(r.amounts.contract_amount), (r.amounts.received_label || "Deposit Received") + " " + money$(r.amounts.received_amount), "Balance Due " + money$(r.amounts.balance_due)].join(" · ");
+  if (B.type === "hand" && r.status === "done") facts = [r.addr, r.total && "Total " + money$(r.total)].filter(Boolean).join(" · ");
+  const editNums = B.type === "typed" && B.makeContracts && r.status === "ready";
+  const canRemove = !B.running && !B.done;
+  return '<li class="bulk-row ' + r.status + '" data-row="' + r.id + '">' +
+    (r.thumb ? '<img class="b-thumb" src="' + r.thumb + '" alt="">' : '<span class="b-num" aria-hidden="true">' + (i + 1) + '</span>') +
+    '<div class="b-main"><div class="b-name">' + (r.name ? '<b>' + esc(r.name) + '</b><span class="b-file">' + esc(r.fname) + '</span>' : '<b>' + esc(r.fname) + '</b>' + (B.type === "hand" && r.status !== "error" ? '<span class="b-file">The customer\'s name is read from the photo</span>' : "")) + '</div>' +
+      (facts && r.status !== "error" && (r.name || B.type !== "hand") ? '<p class="b-facts">' + esc(facts) + '</p>' : "") +
+      (editNums ? '<div class="b-nums"><div class="field"><label for="n-c-' + r.id + '">Customer #</label><input type="text" id="n-c-' + r.id + '" data-nc="' + r.id + '" inputmode="numeric" autocomplete="off" spellcheck="false" value="' + esc(r.cust) + '"></div>' +
+        '<div class="field"><label for="n-o-' + r.id + '">Order #</label><input type="text" id="n-o-' + r.id + '" data-no="' + r.id + '" inputmode="numeric" autocomplete="off" spellcheck="false" value="' + esc(r.order) + '"></div></div>' : "") +
+      (r.match && r.status === "ready" ? '<div class="b-match"><span class="hint">Matches <b>' + esc(r.match.name) + '</b>, already in your jobs.</span><select data-attach="' + r.id + '" aria-label="Where this goes"><option value="1"' + (r.attach ? " selected" : "") + '>Add it to that job</option><option value="0"' + (r.attach ? "" : " selected") + '>Make a separate job</option></select></div>' : "") +
+      (r.status === "error" || r.status === "failed" ? '<p class="b-err">' + esc(r.msg) + '</p>' : "") +
+      ((r.status === "ready" || r.status === "done") && r.warn.length ? r.warn.map(w => '<p class="b-warn">' + esc(w) + '</p>').join("") : "") +
+    '</div>' +
+    '<div class="b-side"><span class="status ' + st[1] + '">' + (st[2] ? '<span class="spin sm"></span>' : "") + esc(st[0]) + '</span>' +
+      (r.status === "done" && r.job ? '<button class="btn btn-secondary btn-sm" type="button" data-open="' + r.job + '">Open job</button>' : "") +
+      (canRemove ? '<button class="x" type="button" data-rm="' + r.id + '" aria-label="Remove ' + esc(r.fname) + '" title="Remove">×</button>' : "") + '</div></li>';
+}
+function wireBulk() {
+  const rowOf = (id) => B.rows.find(r => r.id === +id);
+  if ($("#b-type")) $("#b-type").addEventListener("click", async () => {
+    if (B.rows.length) { const v = await ask({ title: "Change what you're uploading?", text: "The files chosen so far will be cleared.", buttons: [{ label: "Keep them", value: false }, { label: "Clear and change", value: true, kind: "btn-primary" }] }); if (!v) return; }
+    B = bulkFresh(); drawBulk();
+  });
+  const drop = $("#b-drop");
+  if (drop) {
+    $("#b-in").addEventListener("change", (e) => { const fs = [...e.target.files]; e.target.value = ""; if (fs.length) bulkAdd(fs); });
+    ["dragenter", "dragover"].forEach(t => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+    ["dragleave", "drop"].forEach(t => drop.addEventListener(t, () => drop.classList.remove("over")));
+    drop.addEventListener("drop", (e) => { e.preventDefault(); const fs = [...(e.dataTransfer && e.dataTransfer.files || [])]; if (fs.length) bulkAdd(fs); });
+  }
+  if ($("#b-mk")) $("#b-mk").addEventListener("change", (e) => { B.makeContracts = e.target.checked; drawBulk(); });
+  if ($("#b-mi")) $("#b-mi").addEventListener("change", (e) => { B.makeInvoices = e.target.checked; drawBulk(); });
+  if ($("#f-go")) $("#f-go").addEventListener("click", () => {
+    const c = $("#f-cust").value.trim(), o = $("#f-order").value.trim();
+    if ((c && !/^\d+$/.test(c)) || (o && !/^\d+$/.test(o))) return showError(new Error("Type the first numbers using digits only, like 00531851."));
+    let k = 0; for (const r of B.rows) if (r.status === "ready") { if (c) r.cust = countUp(c, k); if (o) r.order = countUp(o, k); k++; }
+    drawBulk();
+  });
+  $$("[data-nc],[data-no]").forEach(inp => {
+    inp.addEventListener("input", () => { const r = rowOf(inp.dataset.nc || inp.dataset.no); r[inp.dataset.nc ? "cust" : "order"] = inp.value.trim(); });
+    inp.addEventListener("change", () => { const a = document.activeElement && document.activeElement.id; drawBulk(); if (a && $("#" + a)) $("#" + a).focus(); });
+  });
+  $$("[data-attach]").forEach(sel => sel.addEventListener("change", () => { rowOf(sel.dataset.attach).attach = sel.value === "1"; drawBulk(); }));
+  $$("[data-rm]").forEach(b => b.addEventListener("click", () => { const r = rowOf(b.dataset.rm); if (r && r.thumb) URL.revokeObjectURL(r.thumb); B.rows = B.rows.filter(x => x !== r); drawBulk(); }));
+  $$("[data-open]").forEach(b => b.addEventListener("click", () => openJob(b.dataset.open)));
+  if ($("#back")) $("#back").addEventListener("click", () => go("home"));
+  if ($("#b-go")) $("#b-go").addEventListener("click", runBulk);
+  if ($("#b-home")) $("#b-home").addEventListener("click", () => go("home"));
+  if ($("#b-again")) $("#b-again").addEventListener("click", () => { B = bulkFresh(); drawBulk(); });
+  if ($("#b-zip")) $("#b-zip").addEventListener("click", bulkZip);
+  if (B.type === "hand" && B.readerOk === null) readerAvailable().then(ok => { if (!B) return; B.readerOk = ok; drawBulk(); });
+}
+
+/* ---------- making everything */
+async function runBulk() {
+  const todo = B.rows.filter(r => r.status === "ready" && !rowBlocked(r));
+  if (!todo.length) return;
+  for (const r of todo) r.status = "queued";
+  B.running = true; drawBulk();
+  const step = (r, text) => { r.status = "working"; r.msg = text; drawBulk(); };
+  let readings = null;
+  if (B.type === "hand") {                     // read a few photos at a time; the documents are made one by one
+    let next = 0; const res = new Map();
+    const worker = async () => { while (next < todo.length) { const r = todo[next++]; res.set(r, readHandwriting(r.bytes, r.ftype || "image/jpeg").then(v => ({ v }), e => ({ e }))); await res.get(r); } };
+    const pool = Promise.all([worker(), worker(), worker()]);
+    readings = { get: async (r) => { while (!res.has(r)) await new Promise(f => setTimeout(f, 200)); return res.get(r); }, pool };
+  }
+  for (const r of todo) {
+    try {
+      if (B.type === "hand") await bulkHand(r, readings, step);
+      else if (B.type === "typed") await bulkTyped(r, step);
+      else if (B.type === "contract") await bulkContract(r, step);
+      else await bulkInvoice(r, step);
+      r.status = "done"; r.msg = "";
+    } catch (e) { r.status = "failed"; r.msg = (e && e.message) || "Something went wrong."; }
+    drawBulk();
+  }
+  if (readings) await readings.pool.catch(() => {});
+  B.running = false; B.done = true; drawBulk(); window.scrollTo(0, 0);
+}
+async function jobFor(r) {
+  if (r.match && r.attach) { const j = JOBS.find(x => x.id === r.match.id); if (j) return j; }
+  const j = await createJob(r.name); setPeople(j, r.h && r.h.fields); return j;
+}
+async function bulkHand(r, readings, step) {
+  step(r, "Reading the handwriting…");
+  const got = await readings.get(r);
+  if (got.e) throw /decod|source image|InvalidState/i.test(String((got.e && (got.e.message || got.e.name)) || "")) ? new Error("This photo's format can't be opened here. Save it as a JPG or PNG and try again.") : got.e;
+  const rd = got.v, det = rd.det;
+  if (!String(det.name || "").trim()) throw new Error("No customer name could be read from the photo. Make this one with New job instead.");
+  r.name = det.name.trim(); r.addr = [det.address, det.city_state_zip].filter(Boolean).join(", ");
+  step(r, "Typing the estimate…");
+  const b = await buildEstimate(det);
+  const job = await createJob(r.name); setPeople(job, det);
+  await saveDoc(job, "estimate", b.name, b.bytes);
+  job.estimate = { source: "typed", details: clone(det), file: b.name, made: nowIso(), total: b.rep.total, date: b.rep.date, warnings: b.rep.warnings || [], needsCheck: true, check: { unsure: rd.unsure, left: rd.left } };
+  await savePhoto(job, { name: r.fname, type: r.ftype, bytes: r.bytes });
+  await saveJob(job);
+  r.job = job.id; r.total = b.rep.total; r.outs = [[b.name, b.bytes]];
+  if (rd.unsure.length) r.warn = ["Double-check: " + rd.unsure.map(u => "“" + u + "”").join(", ")];
+}
+async function bulkTyped(r, step) {
+  step(r, "Adding the estimate…");
+  const job = await jobFor(r);
+  const fname = lastNameOf(r.name, true) + " Estimate.pdf";
+  await saveDoc(job, "estimate", fname, r.bytes);
+  job.estimate = { source: "pdf", details: null, file: fname, made: nowIso(), total: r.amounts.total || "", date: r.amounts.date || "" };
+  await saveJob(job);
+  r.job = job.id; r.outs = [[fname, r.bytes]];
+  if (B.makeContracts) {
+    step(r, "Making the sales contract…");
+    const c = await makeContract(job, r.cust.trim(), r.order.trim());
+    await saveJob(job);
+    r.outs = [[c.name, c.bytes]]; r.warn = (c.rep.warnings || []).filter(w => !/to fit the contract's line spacing/.test(w));
+  }
+}
+async function bulkContract(r, step) {
+  step(r, "Adding the sales contract…");
+  const job = await jobFor(r);
+  const fname = lastNameOf(r.name, false) + " Sales Contract.pdf";
+  await saveDoc(job, "contract", fname, r.bytes);
+  job.contract = { details: null, source: "pdf", customer_no: r.cust, order_no: r.order, file: fname, made: nowIso(), total: r.amounts.total || "", deposit: r.amounts.deposit || "", final_due: r.amounts.final_due || "" };
+  if (!job.estimate) setPeople(job, r.h.fields);
+  await saveJob(job);
+  r.job = job.id; r.outs = [[fname, r.bytes]];
+  if (B.makeInvoices) {
+    step(r, "Making the final invoice…");
+    const inv = await makeInvoice(job, invoiceOpts({}));
+    await saveJob(job);
+    r.outs = [[inv.name, inv.bytes]];
+    r.warn = (inv.rep.warnings || []).concat(r.warn || []);
+  }
+}
+async function bulkInvoice(r, step) {
+  step(r, "Adding the final invoice…");
+  const job = await jobFor(r);
+  const fname = lastNameOf(r.name, false) + " Final Invoice.pdf";
+  await saveDoc(job, "invoice", fname, r.bytes);
+  const a = r.amounts || {};
+  job.invoice = { source: "pdf", pay: "deposit", received: "", due: "", no_gaps: false, gap_before: "", file: fname, made: nowIso(), contract_amount: a.contract_amount || "", received_label: a.received_label || "Deposit Received", received_amount: a.received_amount || "", balance_due: a.balance_due || "", warnings: [] };
+  if (!job.contract && !job.estimate) setPeople(job, r.h.fields);
+  await saveJob(job);
+  r.job = job.id; r.outs = [[fname, r.bytes]];
+}
+
+/* ---------- everything made, in one ZIP */
+const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+const crc32 = (b) => { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = CRC_T[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+function makeZip(files) {                          // [[name, bytes], ...] stored without compression (PDFs are already compressed)
+  const parts = [], central = []; let off = 0;
+  const d = new Date(), dt = ((d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1)) & 0xFFFF, dd = (((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate()) & 0xFFFF;
+  for (const [name, bytes] of files) {
+    const nb = utf8(name), crc = crc32(bytes);
+    const lh = new DataView(new ArrayBuffer(30));
+    [[0, 0x04034b50, 4], [4, 20, 2], [6, 0x0800, 2], [8, 0, 2], [10, dt, 2], [12, dd, 2], [14, crc, 4], [18, bytes.length, 4], [22, bytes.length, 4], [26, nb.length, 2], [28, 0, 2]].forEach(([o, v, n]) => n === 4 ? lh.setUint32(o, v, true) : lh.setUint16(o, v, true));
+    const ch = new DataView(new ArrayBuffer(46));
+    [[0, 0x02014b50, 4], [4, 20, 2], [6, 20, 2], [8, 0x0800, 2], [10, 0, 2], [12, dt, 2], [14, dd, 2], [16, crc, 4], [20, bytes.length, 4], [24, bytes.length, 4], [28, nb.length, 2], [30, 0, 2], [32, 0, 2], [34, 0, 2], [36, 0, 2], [38, 0, 4], [42, off, 4]].forEach(([o, v, n]) => n === 4 ? ch.setUint32(o, v, true) : ch.setUint16(o, v, true));
+    parts.push(new Uint8Array(lh.buffer), nb, bytes); central.push(new Uint8Array(ch.buffer), nb);
+    off += 30 + nb.length + bytes.length;
+  }
+  const csize = central.reduce((n, p) => n + p.length, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  [[0, 0x06054b50, 4], [4, 0, 2], [6, 0, 2], [8, files.length, 2], [10, files.length, 2], [12, csize, 4], [16, off, 4], [20, 0, 2]].forEach(([o, v, n]) => n === 4 ? end.setUint32(o, v, true) : end.setUint16(o, v, true));
+  const all = parts.concat(central, [new Uint8Array(end.buffer)]);
+  const out = new Uint8Array(all.reduce((n, p) => n + p.length, 0)); let p = 0; for (const a of all) { out.set(a, p); p += a.length; }
+  return out;
+}
+function bulkZip() {
+  const files = [], seen = new Set();
+  for (const r of B.rows) for (const [n, b] of r.outs) {
+    let name = n, k = 2; while (seen.has(name.toLowerCase())) name = n.replace(/\.pdf$/i, "") + " (" + (k++) + ").pdf";
+    seen.add(name.toLowerCase()); files.push([name, b]);
+  }
+  if (!files.length) return;
+  const T = BULK_TYPES[B.type];
+  const what = B.type === "contract" && B.makeInvoices ? "Final invoices" : B.type === "typed" && B.makeContracts ? "Sales contracts" : B.type === "hand" ? "Estimates" : T.title.replace(/^./, c => c.toUpperCase());
+  offerFile(what + " " + new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }).replace(",", "") + ".zip", makeZip(files), "application/zip");
 }
 
 /* ---------- progress bar */
@@ -1031,7 +1492,7 @@ function stepsBar(job, active) {
   return '<ol class="steps" aria-label="Steps">' + st.map(([k, label, d], i) => {
     const can = job && (d || k === next || (k === "estimate" && job.contract && !job.estimate));
     const cls = (d ? "done " : "") + (k === active ? "current" : "");
-    const sub = d ? "Done " + niceDate(d.made) : k === next ? "Next" : "Not yet";
+    const sub = d ? (d.source === "pdf" ? "Added " : "Done ") + niceDate(d.made) : k === next ? "Next" : job && job.invoice ? "Not added" : "Not yet";
     return '<li><button class="step ' + cls + '" type="button" data-step="' + k + '"' + (can && k !== active ? "" : " disabled") + (k === active ? ' aria-current="step"' : "") + '>' +
       '<span class="n">' + (d ? CHECK : i + 1) + '</span><span class="t"><b>' + label + '</b><span>' + esc(sub) + '</span></span></button></li>';
   }).join("") + '</ol>';
@@ -1290,7 +1751,7 @@ async function saveEditor(mode, job, det, photo) {
       busy("Saving the estimate…");
       const r = await buildEstimate(det);
       await saveDoc(job, "estimate", r.name, r.bytes);
-      Object.assign(job.estimate, { details: clone(det), file: r.name, made: nowIso(), total: r.rep.total, date: r.rep.date, warnings: r.rep.warnings || [] });
+      Object.assign(job.estimate, { details: clone(det), file: r.name, made: nowIso(), total: r.rep.total, date: r.rep.date, warnings: r.rep.warnings || [], needsCheck: false, check: null });
       setPeople(job, det);
       await savePhoto(job, photo);
       await saveJob(job);
@@ -1375,9 +1836,10 @@ async function viewJob() {
   wireSteps(job);
   const work = $("#work");
   const d = job[tab];
-  if (tab === "estimate" && !d) {
-    work.innerHTML = '<div class="card panel"><p>This job started from a sales contract, so there\'s no estimate.</p><button class="btn btn-primary btn-block" type="button" id="goc">Go to the sales contract</button></div><div></div>';
-    $("#goc").addEventListener("click", () => go("job", { id: job.id, tab: "contract" }));
+  if ((tab === "estimate" && !d) || (tab === "contract" && !d && !job.estimate && job.invoice)) {
+    const from = job.contract ? "a sales contract" : "its final invoice", to = job.contract ? "contract" : "invoice";
+    work.innerHTML = '<div class="card panel"><p>This job was added from ' + from + ', so there\'s no ' + (tab === "estimate" ? "estimate" : "sales contract") + '.</p><button class="btn btn-primary btn-block" type="button" id="goc">Go to the ' + (to === "contract" ? "sales contract" : "final invoice") + '</button></div><div></div>';
+    $("#goc").addEventListener("click", () => go("job", { id: job.id, tab: to }));
     return;
   }
   if (tab === "contract" && !d) return drawMakeContract(job, work);
@@ -1389,8 +1851,9 @@ async function viewJob() {
   if (tab === "estimate") facts = fact("Date", d.date) + fact("Total", $amt(d.total), "total");
   if (tab === "contract") facts = fact("Customer #", d.customer_no) + fact("Order #", d.order_no) + fact("Total", $amt(d.total)) + fact("Deposit", $amt(d.deposit)) + fact("Final Due", $amt(d.final_due), "total");
   if (tab === "invoice") facts = fact("Contract Amount", $amt(d.contract_amount)) + fact(d.received_label || "Deposit Received", $amt(d.received_amount)) + fact("Balance Due", $amt(d.balance_due), "total");
-  const canEdit = tab === "estimate" ? d.source === "typed" : tab === "contract" ? !!job.estimate : true;
+  const canEdit = tab === "estimate" ? d.source === "typed" : tab === "contract" ? !!job.estimate : !!job.contract;
   const note = tab === "estimate" && d.source !== "typed" ? "Added as a PDF, so it can't be changed here."
+    : tab === "invoice" && !job.contract ? "Added as a PDF, so it can't be changed here."
     : tab === "contract" && !job.estimate ? "Added as a PDF, so it can't be changed here."
     : tab === "contract" && d.details ? "This contract has changes that aren't on the estimate." : "";
   let primary;
@@ -1401,8 +1864,12 @@ async function viewJob() {
     '<div class="card panel">' +
       '<div class="card-head"><span class="done-badge">' + CHECK + ' ' + titles[tab] + ' saved</span><h3 style="overflow-wrap:anywhere">' + esc(d.file) + '</h3><p class="hint">' + esc(niceDateTime(d.made)) + '</p></div>' +
       (facts ? '<dl class="facts">' + facts + '</dl>' : "") +
+      (tab === "estimate" && d.needsCheck ? '<div class="note warn"><b>Check this estimate against the photo</b><span>It was read from the handwriting in a bulk upload.' +
+        (d.check && d.check.unsure && d.check.unsure.length ? ' Double-check: ' + d.check.unsure.map(u => "“" + esc(u) + "”").join(", ") + '.' : "") +
+        (d.check && d.check.left && d.check.left.length ? ' Left off (written outside the form): ' + d.check.left.map(esc).join("; ") + '.' : "") +
+        ' Use Make changes to see it next to the photo.</span><div><button class="btn btn-secondary" type="button" id="checked" style="margin-top:8px">It\'s correct</button></div></div>' : "") +
       (d.warnings || []).filter(w => !/to fit the contract's line spacing/.test(w)).map(w => '<div class="note warn"><b>Please check</b><span>' + esc(w) + '</span></div>').join("") +
-      (tab === "invoice" ? '<div class="note ok">All three documents are done and saved in the job\'s folder.</div>' : "") +
+      (tab === "invoice" ? '<div class="note ok">' + (job.contract ? "All the documents are done and saved in the job\'s folder." : "The final invoice is saved in the job\'s folder.") + '</div>' : "") +
       '<button class="btn btn-primary btn-lg btn-block" type="button" id="primary">' + esc(primary[0]) + (primary[1] !== "home" ? " " + ARROW : "") + '</button>' +
       '<div class="row">' +
         '<button class="btn btn-secondary" type="button" id="dl"' + (bytes ? "" : " disabled") + '>Download PDF</button>' +
@@ -1425,6 +1892,7 @@ async function viewJob() {
       catch (e) { unbusy(); showError(e); }
     });
   });
+  if ($("#checked")) $("#checked").addEventListener("click", async () => { job.estimate.needsCheck = false; job.estimate.check = null; try { await saveJob(job); } catch (e) { return showError(e); } openJob(job.id, "estimate"); });
   if ($("#edit")) $("#edit").addEventListener("click", () => tab === "invoice" ? go("job", { id: job.id, tab: "invoice", edit: true }) : go("editor", { mode: tab, id: job.id }));
   $$("[data-old]").forEach(b => b.addEventListener("click", async () => {
     const n = older[+b.dataset.old];

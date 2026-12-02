@@ -117,3 +117,113 @@ def add_pay_qr(path, have_square=False):
     pg.merge_page(PdfReader(io.BytesIO(buf.getvalue())).pages[0])
     with open(path, "wb") as fh: w.write(fh)
 
+
+# ---------------------------------------------------------------------------
+# Read the filled-in header of an estimate or sales contract PDF, so a job can
+# be started from a PDF that was made outside the program. Uses the company
+# scripts' own helpers for finding labels and entry lines.
+_LEFT = [("name", "Name:"), ("address", "Address:"), ("city_state_zip", "City/State/Zip:"), ("phone", "Phone:")]
+_RIGHT = [("windows", "Window(s):"), ("doors", "Door(s):"), ("patio_doors", "Patio Door(s):"), ("other", "Other:")]
+
+def read_header(path):
+    if SCRIPTS not in sys.path:
+        sys.path.insert(0, SCRIPTS)
+    import re as _re
+    import pdfplumber
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        import build_contract as bc
+        import build_invoice as bi
+    out = {"kind": "", "fields": {}, "date": "", "total": "", "customer_no": "", "order_no": ""}
+    try:
+        with pdfplumber.open(path) as pdf:
+            P = pdf.pages[0]
+            ws = bc.words(P)
+            fc = bc.fill_chars(P)
+            head = " ".join(w["text"] for w in ws if w["top"] < 80 and w["x0"] > P.width * 0.55)
+            if "Sales" in head and "Contract" in head:
+                out["kind"] = "contract"
+            elif "Invoice" in head:
+                out["kind"] = "invoice"
+            elif "Estimate" in head:
+                out["kind"] = "estimate"
+            if not out["kind"]:                                  # a title drawn as a picture: tell by the labels
+                allw = " ".join(w["text"] for w in ws)
+                if "Balance Due" in allw and "Contract Amount" in allw:
+                    out["kind"] = "invoice"
+                elif "Final Due" in allw:
+                    out["kind"] = "contract"
+                elif "Expires" in allw:
+                    out["kind"] = "estimate"
+            for col in (_LEFT, _RIGHT):
+                prev = None
+                for key, lab in col:
+                    try:
+                        r = bc.field_rule(P, bc.find_label(ws, lab))
+                        top = r["top"] - 16 if prev is None else max(r["top"] - 16, prev + 1.5)
+                        out["fields"][key] = bc.text_in(fc, r["x0"] - 2, top, r["x1"] + 2, r["top"] + 1.5)
+                        prev = r["top"]
+                    except Exception:
+                        out["fields"][key] = ""
+            try:
+                r = bc.field_rule(P, bc.find_label(ws, "Date:"))
+                out["date"] = bc.text_in(fc, r["x0"] - 2, r["top"] - 20, r["x1"] + 2, r["top"] + 1.5)
+            except Exception:
+                pass
+            try:
+                lab = [w for w in ws if w["text"] in ("Total:", "Total") and w["top"] > P.height * 0.5]
+                lab = sorted(lab, key=lambda w: w["top"])[0]
+                t = bc.text_in([c for c in fc if abs(c["top"] - lab["top"]) < 7 and c["x0"] > lab["x1"]], -1, -1, 9999, 9999)
+                m = _re.search(r"[\d,]+\.\d\d", t)
+                out["total"] = m.group(0) if m else ""
+            except Exception:
+                pass
+            if out["kind"] in ("contract", "invoice"):
+                for key, lab in (("customer_no", "Customer #"), ("order_no", "Order #")):
+                    try:
+                        l = bi.find_label(ws, lab)
+                        d = bi.cell_divider(P, l, "form")
+                        ch = [c for c in fc if c["x0"] > d - 1 and c["x1"] < d + 120 and l["top"] - 4 < c["top"] < l["bottom"] + 1]
+                        out[key] = bi.text_of(ch)
+                    except Exception:
+                        pass
+            # the amounts at the bottom: a contract's Total / Deposit / Final Due, an invoice's
+            # Contract Amount / Deposit (or Money) Received / Balance Due
+            try:
+                out["amounts"] = _amounts(ws, P, out["kind"])
+                if out["kind"] == "contract" and out["amounts"].get("total"):
+                    out["total"] = out["amounts"]["total"]
+            except Exception:
+                out["amounts"] = {}
+    except Exception as e:
+        out["error"] = str(e)
+    return json.dumps(out)
+
+_MONEY = __import__("re").compile(r"-?\$?\s*[\d,]*\d\.\d\d")
+def _money_after(ws, lab_words, P, below=0.0):
+    """The first dollar amount on the same line as the label (words in order), to its right."""
+    n = len(lab_words)
+    ws = sorted(ws, key=lambda x: (round(x["top"] / 5), x["x0"]))      # reading order (some labels are drawn last)
+    for i, w in enumerate(ws):
+        if w["top"] < P.height * below:
+            continue
+        if [x["text"].rstrip(":") for x in ws[i:i + n]] != lab_words:
+            continue
+        lab = ws[i + n - 1]
+        same = sorted([x for x in ws if abs(x["top"] - lab["top"]) < 7 and x["x0"] > lab["x1"] - 1 and x["x0"] < lab["x1"] + 260], key=lambda x: x["x0"])
+        t = " ".join(x["text"] for x in same)
+        m = _MONEY.search(t)
+        if m:
+            return m.group(0).replace("$", "").replace(" ", "")
+    return ""
+
+def _amounts(ws, P, kind):
+    if kind == "contract":
+        return {"total": _money_after(ws, ["Total"], P, 0.55), "deposit": _money_after(ws, ["Deposit"], P, 0.55),
+                "final_due": _money_after(ws, ["Final", "Due"], P, 0.55)}
+    if kind == "invoice":
+        rec = _money_after(ws, ["Money", "Received"], P, 0.5)
+        return {"contract_amount": _money_after(ws, ["Contract", "Amount"], P, 0.5),
+                "received_label": "Money Received" if rec else "Deposit Received",
+                "received_amount": rec or _money_after(ws, ["Deposit", "Received"], P, 0.5),
+                "balance_due": _money_after(ws, ["Balance", "Due"], P, 0.5)}
+    return {}
