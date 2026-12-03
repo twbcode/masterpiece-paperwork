@@ -318,7 +318,7 @@ dialog .row { justify-content: flex-end; margin-top: 6px; }
 (() => {
 "use strict";
 /* ================================================================ basics */
-const APP_VERSION = "1.1.0";
+const APP_VERSION = "1.1.1";
 const ROOT_NAME = "Masterpiece Paperwork";
 const JOB_FILE = "job details.json";
 const OLDER = "Older versions";
@@ -642,7 +642,7 @@ async function saveForm(kind, f) {
   catch (e) { const err = new Error("The program couldn't save into the folder you chose (" + (e && e.name) + "). Choose a different folder, like the Desktop, and try again."); err.folder = true; throw err; }
 }
 /* after the folder is open: ask for the blank forms the first time, otherwise show the jobs */
-async function enterApp() { try { await loadJobs(); } catch (e) { console.error(e); } go((await formsMissing()).length ? "forms" : "home"); }
+async function enterApp() { try { await loadJobs(); } catch (e) { console.error(e); } try { await syncReaderKey(); } catch (_) {} go((await formsMissing()).length ? "forms" : "home"); }
 
 /* ================================================================ building documents */
 /* Long estimates: if the usual spacing doesn't fit on the form, try tighter spacing. */
@@ -1505,6 +1505,22 @@ function wireSteps(job) { $$("[data-step]").forEach(b => b.addEventListener("cli
 const READER_MODEL = "claude-sonnet-5-5";
 const KEY_STORE = "mpc-reader-key";
 const readerKey = () => (lsGet(KEY_STORE) || "").trim();
+/* The reader key is also kept in the paperwork folder, so every computer using that folder has it. */
+const SHARED_SETTINGS = "Program settings.json";
+async function sharedSettings() {
+  try { const b = await readBytes(Store.root, SHARED_SETTINGS); return b ? JSON.parse(new TextDecoder().decode(b)) : {}; } catch (_) { return {}; }
+}
+async function saveSharedKey(key) {
+  if (Store.mode !== "folder") return;
+  try { const o = await sharedSettings(); o.reader_key = key || "";      // "" = removed on purpose
+    await writeBytes(Store.root, SHARED_SETTINGS, utf8(JSON.stringify(o, null, 1))); } catch (e) { console.warn("reader key not shared", e); }
+}
+async function syncReaderKey() {
+  if (Store.mode !== "folder" || inArtifact) return;
+  const o = await sharedSettings(), shared = (o.reader_key || "").trim();
+  if (!("reader_key" in o)) { if (readerKey()) await saveSharedKey(readerKey()); }   // first time: share this computer's key
+  else if (shared !== readerKey()) lsSet(KEY_STORE, shared || null);                 // added, changed or removed elsewhere
+}
 let sampleP = null, sampleWhy = "";
 const sampleCap = () => {
   if (!inArtifact) return Promise.resolve(null);
@@ -1972,7 +1988,7 @@ async function viewSettings() {
     '<div class="card"><div class="card-head"><h3>Blank forms</h3><p class="muted">The empty forms the documents are typed onto. Replace one when the company updates it. Documents already made don\'t change.</p></div><div class="settings-list">' + rows.join("") + '</div><div id="form-msg"></div></div>' +
     '<div class="card"><div class="card-head"><h3>Handwriting reader</h3>' +
     (inArtifact ? '<p class="muted">In this preview, Read the handwriting uses your own Claude account. In the installed program it uses the reader key added here.</p></div>'
-      : '<p class="muted">Lets <b>Read the handwriting</b> fill in a new estimate from the photo. The key is kept only on this computer.</p></div>' +
+      : '<p class="muted">Lets <b>Read the handwriting</b> fill in a new estimate from the photo. Every computer that uses this paperwork folder gets the key automatically.</p></div>' +
         (readerKey() ? '<div class="key-row"><span class="note ok" style="flex:1 1 280px">A reader key is added (ends in …' + esc(readerKey().slice(-4)) + ').</span><button class="btn btn-secondary" type="button" id="key-test">Test it</button><button class="btn btn-secondary" type="button" id="key-del">Remove</button></div>'
           : '<div class="key-row"><input type="password" id="key-in" autocomplete="off" spellcheck="false" placeholder="Paste the key (starts with sk-ant-)" aria-label="Reader key"><button class="btn btn-primary" type="button" id="key-save">Save</button></div>') +
         '<div id="key-msg" aria-live="polite"></div>') + '</div>';
@@ -2009,12 +2025,12 @@ async function viewSettings() {
     const key = $("#key-in").value.trim();
     if (!/^sk-ant-/.test(key)) return keyMsg("warn", "That doesn't look like a reader key. It starts with sk-ant-.");
     if (!await tryKey(key, $("#key-save"))) return;
-    lsSet(KEY_STORE, key); await viewSettings(); keyMsg("ok", "Saved and working. Read the handwriting is ready on new estimates.");
+    lsSet(KEY_STORE, key); await saveSharedKey(key); await viewSettings(); keyMsg("ok", "Saved and working. Read the handwriting is ready on new estimates.");
   });
   if ($("#key-test")) $("#key-test").addEventListener("click", async () => { if (await tryKey(readerKey(), $("#key-test"))) keyMsg("ok", "The reader key works."); });
   if ($("#key-del")) $("#key-del").addEventListener("click", async () => {
     const v = await ask({ title: "Remove the reader key?", text: "Read the handwriting stops working on this computer until a key is added again.", buttons: [{ label: "Keep it", value: false }, { label: "Remove", value: true, kind: "btn-primary" }] });
-    if (v) { lsSet(KEY_STORE, null); await viewSettings(); }
+    if (v) { lsSet(KEY_STORE, null); await saveSharedKey(null); await viewSettings(); }
   });
 
 }
