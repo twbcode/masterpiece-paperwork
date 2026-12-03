@@ -132,6 +132,14 @@ def _run(script, argv, qr=True):
                     add_pay_qr(os.path.join(argv[-1], n))
         except Exception as e:
             err.write("Payment QR code couldn't be added: %s\n" % e); code = 1
+    if code == 0 and script in ("build_contract.py", "build_invoice.py"):   # Deposit / Balance Due: yellow across the amount
+        try:
+            d = argv[-1] if script == "build_contract.py" else argv[2]
+            for n in os.listdir(d):
+                if n.lower().endswith(".pdf"):
+                    highlight_amounts(os.path.join(d, n))
+        except Exception as e:
+            err.write("The yellow mark couldn't be stretched: %s\n" % e)
     return json.dumps({"code": code, "stdout": out.getvalue(), "stderr": err.getvalue()})
 
 # ---------------------------------------------------------------------------
@@ -206,6 +214,53 @@ def add_pay_qr(path, have_square=False):
 # scripts' own helpers for finding labels and entry lines.
 _LEFT = [("name", "Name:"), ("address", "Address:"), ("city_state_zip", "City/State/Zip:"), ("phone", "Phone:")]
 _RIGHT = [("windows", "Window(s):"), ("doors", "Door(s):"), ("patio_doors", "Patio Door(s):"), ("other", "Other:")]
+
+def highlight_amounts(path):
+    """The form's yellow mark covers only the "$" of the Deposit (sales contract) and Balance Due
+    (final invoice). Stretch it across the whole amount, like a highlighter (multiply, so the
+    numbers stay black)."""
+    import pdfplumber
+    from pypdf import PdfReader, PdfWriter
+    from pypdf.generic import DictionaryObject, NameObject, DecodedStreamObject, ArrayObject
+    marks = []
+    with pdfplumber.open(path) as pdf:
+        for pi, P in enumerate(pdf.pages):
+            for r in P.rects:
+                c = r.get("non_stroking_color")
+                if not r.get("fill") or not isinstance(c, (list, tuple)) or len(c) != 3 or [round(float(v), 2) for v in c] != [1.0, 1.0, 0.0]:
+                    continue
+                if r["x1"] - r["x0"] > 20:
+                    continue
+                mid = (r["top"] + r["bottom"]) / 2
+                row = sorted((ch for ch in P.chars if ch["top"] <= mid <= ch["bottom"] and ch["x0"] >= r["x0"] - 1
+                              and ch["text"].strip()), key=lambda ch: ch["x0"])
+                end = r["x1"]
+                for ch in row:
+                    if ch["x0"] > end + 12:
+                        break
+                    end = max(end, ch["x1"])
+                if end > r["x1"] + 2:
+                    H = float(P.height)
+                    marks.append((pi, r["x0"], H - r["bottom"], end + 1.5 - r["x0"], r["bottom"] - r["top"]))
+    if not marks:
+        return
+    w = PdfWriter(clone_from=path)
+    for pi, x, y, ww, hh in marks:
+        pg = w.pages[pi]
+        res = pg.get("/Resources")
+        res = res.get_object() if res is not None else DictionaryObject()
+        gs = res.get("/ExtGState")
+        gs = gs.get_object() if gs is not None else DictionaryObject()
+        gs[NameObject("/MPCHi")] = DictionaryObject({NameObject("/Type"): NameObject("/ExtGState"), NameObject("/BM"): NameObject("/Multiply")})
+        res[NameObject("/ExtGState")] = gs
+        pg[NameObject("/Resources")] = res
+        s = DecodedStreamObject(); s.set_data(("q /MPCHi gs 1 1 0 rg %.2f %.2f %.2f %.2f re f Q\n" % (x, y, ww, hh)).encode())
+        c = pg.get("/Contents")
+        arr = ArrayObject(list(c.get_object()) if c is not None and isinstance(c.get_object(), list) else ([c] if c is not None else []))
+        arr.append(w._add_object(s))
+        pg[NameObject("/Contents")] = arr
+    with open(path, "wb") as fh:
+        w.write(fh)
 
 def read_header(path):
     if SCRIPTS not in sys.path:
