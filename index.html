@@ -322,7 +322,7 @@ dialog .row { justify-content: flex-end; margin-top: 6px; }
 (() => {
 "use strict";
 /* ================================================================ basics */
-const APP_VERSION = "1.3.0";
+const APP_VERSION = "1.3.1";
 const ROOT_NAME = "Masterpiece Paperwork";
 const JOB_FILE = "job details.json";
 const OLDER = "Older versions";
@@ -377,7 +377,7 @@ self.onmessage = async (e) => {
       py.FS.writeFile("/usr/share/fonts/truetype/crosextra/Carlito-Regular.ttf", await get(m.base + "fonts/Carlito-Regular.ttf"));
       py.FS.writeFile("/usr/share/fonts/truetype/crosextra/Carlito-Bold.ttf", await get(m.base + "fonts/Carlito-Bold.ttf"));
       py.FS.mkdirTree("/mpc/scripts"); py.FS.mkdirTree("/mpc/forms");
-      for (const s of m.scripts) py.FS.writeFile("/mpc/scripts/" + s, await get(m.base + "scripts/" + s + ".txt"));
+      for (const s of m.scripts) py.FS.writeFile("/mpc/scripts/" + s, await get(m.base + "scripts/" + s + ".txt?v=" + m.v));   // ?v: never an older copy
       for (const f of m.forms) py.FS.writeFile("/mpc/forms/" + f, await get(m.base + "templates/" + f));
       py.runPython("import sys; sys.path.insert(0, '/mpc/scripts'); import mpc_engine; import pypdf, pdfplumber, fontTools");
       eng = py.globals.get("mpc_engine");
@@ -421,7 +421,7 @@ async function startEngine() {
       else if (m.type === "fatal") failEngine(m.message);
       else if (m.type === "result") { const p = engine.pending.get(m.id); engine.pending.delete(m.id); if (p) p(m); }
     };
-    w.postMessage({ cmd: "init", base, wheels: WHEELS, scripts: SCRIPTS, forms: [] });
+    w.postMessage({ cmd: "init", base, v: APP_VERSION, wheels: WHEELS, scripts: SCRIPTS, forms: [] });
   } catch (err) { failEngine(String((err && err.message) || err)); }
 }
 function failEngine(msg) {
