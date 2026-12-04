@@ -1,6 +1,7 @@
 // Offline support: keeps a copy of the program so it opens without internet.
 // A new version (new cache name) replaces the old copy the next time the program is opened online.
-const CACHE = "mpc-paperwork-1.3.1";
+const VERSION = "1.3.2";
+const CACHE = "mpc-paperwork-" + VERSION;
 const FILES = [
  "./",
  "index.html",
@@ -49,6 +50,9 @@ self.addEventListener("fetch", (e) => {
       .catch(() => caches.match("index.html")));
     return;
   }
+  // a file asked for by a newer version of the program than this saved copy: straight from the site
+  const v = url.searchParams.get("v");
+  if (v && v !== VERSION) { e.respondWith(fetch(req)); return; }
   // everything else (program files, pdf.js, fonts): saved copy first, then the network
   e.respondWith(caches.match(req, { ignoreSearch: true }).then((hit) => hit || fetch(req).then((r) => {
     if (r.ok || r.type === "opaque") { const c = r.clone(); caches.open(CACHE).then((k) => k.put(req, c)); }

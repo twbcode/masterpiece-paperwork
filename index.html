@@ -109,6 +109,7 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .check input { width: 18px; height: 18px; margin: 3px 0 0; accent-color: var(--accent); flex: none; }
 .check b { display: block; font-weight: 600; }
 .field input[readonly] { background: var(--bg); border-style: dashed; cursor: default; }
+.num-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; }
 .two-page { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg, transparent); }
 .two-page:has(input:disabled) { cursor: default; opacity: .85; }
 details.more > summary { cursor: pointer; font-weight: 600; color: var(--accent); font-size: 15px; list-style: none; display: inline-flex; gap: 6px; align-items: center; }
@@ -322,7 +323,7 @@ dialog .row { justify-content: flex-end; margin-top: 6px; }
 (() => {
 "use strict";
 /* ================================================================ basics */
-const APP_VERSION = "1.3.1";
+const APP_VERSION = "1.3.2";
 const ROOT_NAME = "Masterpiece Paperwork";
 const JOB_FILE = "job details.json";
 const OLDER = "Older versions";
@@ -705,6 +706,7 @@ async function makeContract(job, cust, order, two) {
   const est = await estimateBytesForContract(job);
   const r = await buildContract(est, cust, order, two);
   await saveDoc(job, "contract", r.name, r.bytes);
+  await bumpCounters(cust, order);
   job.contract = Object.assign(job.contract || {}, { customer_no: cust, order_no: order, file: r.name, made: nowIso(), total: r.rep.total, deposit: r.rep.deposit, final_due: r.rep.final_due, warnings: r.rep.warnings || [], pages: r.pages, chose_two: !!two });
   if (!job.estimate) setPeople(job, r.rep.fields && { name: r.rep.fields["Name:"], address: r.rep.fields["Address:"], city_state_zip: r.rep.fields["City/State/Zip:"], phone: r.rep.fields["Phone:"] });
   return r;
@@ -1154,15 +1156,34 @@ function countUp(start, k) {                         // "00531851" + 2 -> "00531
    in the jobs keeps their number. Every sales contract gets the next Order # after the highest one so far. */
 const CUST_START = "00900001";
 const numsOf = (key, skip) => JOBS.filter(j => !skip || j.id !== skip.id).map(j => j.contract || j.invoice).filter(Boolean).map(n => digitsOnly(n[key])).filter(Boolean);
+/* Settings can set where the numbers continue from ("Last Customer # used", "Last Order # used");
+   SHARED.next_customer / next_order are then the next numbers, moved on as contracts are made. */
+const skipUsed = (n, used) => { let c = n; for (let k = 0; k < 10000 && used.has(digitsOnly(c)); k++) c = countUp(c, 1); return c; };
+const after = (n, extra) => { let c = n; for (const e of extra || []) { const d = digitsOnly(e); if (d && d.length === c.length && BigInt(d) >= BigInt(c)) c = countUp(d, 1); } return c; };
 function nextCustomerNo(extra) {
+  const used = new Set(numsOf("customer_no").concat(extra || []).map(digitsOnly));
+  if (SHARED.next_customer) return skipUsed(after(SHARED.next_customer, extra), used);
   let best = null;
   for (const v of numsOf("customer_no").concat(extra || [])) { const d = digitsOnly(v); if (d && d.length <= 8 && BigInt(d) >= BigInt(CUST_START) && (!best || BigInt(d) > BigInt(best))) best = d; }
   return best ? countUp(best.padStart(8, "0"), 1) : CUST_START;
 }
 function nextOrderNo(extra) {
+  const used = new Set(numsOf("order_no").concat(extra || []).map(digitsOnly));
+  if (SHARED.next_order) return skipUsed(after(SHARED.next_order, extra), used);
   let best = null;
   for (const v of numsOf("order_no").concat(extra || [])) { const d = digitsOnly(v); if (d && (!best || BigInt(d) > BigInt(best))) best = d; }
   return best ? countUp(best, 1) : "";
+}
+/* after a contract is made: the counters move past the numbers it used */
+async function bumpCounters(cust, order) {
+  try {
+    await sharedSettings();
+    const patch = {}, c = digitsOnly(cust), o = digitsOnly(order);
+    const nc = SHARED.next_customer || nextCustomerNo(), no = SHARED.next_order || "";
+    if (c && c.length === nc.length && BigInt(c) >= BigInt(nc)) patch.next_customer = countUp(c, 1);
+    if (o && (!no || (o.length === no.length && BigInt(o) >= BigInt(no)))) patch.next_order = countUp(o, 1);
+    if (Object.keys(patch).length) await saveShared(patch);
+  } catch (e) { console.warn("numbers not saved", e); }
 }
 const normName = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
 const normAddr = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -1576,8 +1597,14 @@ const KEY_STORE = "mpc-reader-key";
 const readerKey = () => (lsGet(KEY_STORE) || "").trim();
 /* The reader key is also kept in the paperwork folder, so every computer using that folder has it. */
 const SHARED_SETTINGS = "Program settings.json";
+let SHARED = {};       // last read of the shared settings file
 async function sharedSettings() {
-  try { const b = await readBytes(Store.root, SHARED_SETTINGS); return b ? JSON.parse(new TextDecoder().decode(b)) : {}; } catch (_) { return {}; }
+  try { const b = await readBytes(Store.root, SHARED_SETTINGS); SHARED = b ? JSON.parse(new TextDecoder().decode(b)) : {}; } catch (_) { SHARED = {}; }
+  return SHARED;
+}
+async function saveShared(patch) {
+  const o = await sharedSettings(); Object.assign(o, patch);
+  await writeBytes(Store.root, SHARED_SETTINGS, utf8(JSON.stringify(o, null, 1))); SHARED = o;
 }
 async function saveSharedKey(key) {
   if (Store.mode !== "folder") return;
@@ -1585,8 +1612,9 @@ async function saveSharedKey(key) {
     await writeBytes(Store.root, SHARED_SETTINGS, utf8(JSON.stringify(o, null, 1))); } catch (e) { console.warn("reader key not shared", e); }
 }
 async function syncReaderKey() {
+  await sharedSettings();
   if (Store.mode !== "folder" || inArtifact) return;
-  const o = await sharedSettings(), shared = (o.reader_key || "").trim();
+  const o = SHARED, shared = (o.reader_key || "").trim();
   if (!("reader_key" in o)) { if (readerKey()) await saveSharedKey(readerKey()); }   // first time: share this computer's key
   else if (shared !== readerKey()) lsSet(KEY_STORE, shared || null);                 // added, changed or removed elsewhere
 }
@@ -2002,7 +2030,8 @@ async function viewJob() {
   }));
 }
 const PLACEHOLDER = (t) => '<div class="placeholder"><div><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M6 2h9l5 5v15H6z"/><path d="M14 2v6h6"/></svg><p class="small" style="margin-top:8px">' + esc(t) + '</p></div></div>';
-function drawMakeContract(job, work) {
+async function drawMakeContract(job, work) {
+  await sharedSettings();
   const twin = sameCustomerJob(job.name, job.address, job);
   const autoCust = twin ? digitsOnly((twin.contract || twin.invoice).customer_no) : nextCustomerNo();
   const autoOrder = nextOrderNo();
@@ -2080,6 +2109,10 @@ function drawMakeInvoice(job, work, editing) {
 
 /* ---------- settings */
 async function viewSettings() {
+  await sharedSettings();
+  const lastOf = (n) => { if (!n) return ""; const d = digitsOnly(n); return BigInt(d) > 0n ? (BigInt(d) - 1n).toString().padStart(d.length, "0") : ""; };
+  const lastCust = SHARED.next_customer ? lastOf(SHARED.next_customer) : lastOf(nextCustomerNo());
+  const lastOrder = SHARED.next_order ? lastOf(SHARED.next_order) : lastOf(nextOrderNo());
   const rows = [];
   for (const k of ["estimate", "contract", "invoice"]) {
     let info = null; try { info = await fileInfo(await Store.root.getDirectoryHandle(FORMS_DIR), FORM_INFO[k].file); } catch (_) {}
@@ -2089,7 +2122,11 @@ async function viewSettings() {
   view.innerHTML = backBtn("All jobs") + '<h2>Settings</h2>' +
     '<div class="card"><div class="card-head"><h3>Where files are saved</h3>' +
     (Store.mode === "folder" ? '<p class="muted">In the <b>' + esc(Store.root.name) + '</b> folder. Each job has its own folder inside it, by year and month.</p>' : '<p class="muted">In this browser only (preview). Use Chrome or Edge on a computer to save to a real folder.</p>') + '</div>' +
-    (Store.canFolder ? '<div><button class="btn btn-secondary" type="button" id="change">Use a different folder</button></div><p class="hint">To save everything to Google Drive, choose your Masterpiece Construction Experts folder in Google Drive. Your jobs can be copied over.</p>' : "") + '</div>' +
+    (Store.canFolder ? '<div><button class="btn btn-secondary" type="button" id="change">Use a different folder</button></div><p class="hint">To save everything to OneDrive or Google Drive, choose a folder there. Your jobs can be copied over.</p>' : "") + '</div>' +
+    '<div class="card"><div class="card-head"><h3>Customer # and Order #</h3><p class="muted">New sales contracts continue from these numbers.</p></div>' +
+      '<div class="num-grid"><div class="field"><label for="n-cust">Last Customer # used</label><input type="text" id="n-cust" inputmode="numeric" autocomplete="off" value="' + esc(lastCust) + '"></div>' +
+      '<div class="field"><label for="n-order">Last Order # used</label><input type="text" id="n-order" inputmode="numeric" autocomplete="off" value="' + esc(lastOrder) + '"></div></div>' +
+      '<div><button class="btn btn-secondary" type="button" id="n-save">Save numbers</button></div><div id="n-msg" aria-live="polite"></div></div>' +
     '<div class="card"><div class="card-head"><h3>Blank forms</h3><p class="muted">The empty forms the documents are typed onto. Replace one when the company updates it. Documents already made don\'t change.</p></div><div class="settings-list">' + rows.join("") + '</div><div id="form-msg"></div></div>' +
     '<div class="card"><div class="card-head"><h3>Handwriting reader</h3>' +
     (inArtifact ? '<p class="muted">In this preview, Read the handwriting uses your own Claude account. In the installed program it uses the reader key added here.</p></div>'
@@ -2098,6 +2135,15 @@ async function viewSettings() {
           : '<div class="key-row"><input type="password" id="key-in" autocomplete="off" spellcheck="false" placeholder="Paste the key (starts with sk-ant-)" aria-label="Reader key"><button class="btn btn-primary" type="button" id="key-save">Save</button></div>') +
         '<div id="key-msg" aria-live="polite"></div>') + '</div>';
   $("#back").addEventListener("click", () => go("home"));
+  $("#n-save").addEventListener("click", async () => {
+    const c = $("#n-cust").value.trim(), o = $("#n-order").value.trim();
+    if ((c && !/^\d+$/.test(c)) || (o && !/^\d+$/.test(o))) { $("#n-msg").innerHTML = '<div class="note bad">Numbers only, please.</div>'; return; }
+    try {
+      const patch = {}; if (c) patch.next_customer = countUp(c, 1); if (o) patch.next_order = countUp(o, 1);
+      await saveShared(patch);
+      $("#n-msg").innerHTML = '<div class="note ok">Saved. The next new customer gets ' + esc(nextCustomerNo()) + (o ? ', and the next Order # is ' + esc(nextOrderNo()) : "") + '.</div>';
+    } catch (e) { showError(e); }
+  });
   if ($("#change")) $("#change").addEventListener("click", async () => {
     const oldRoot = Store.root;
     try { await chooseFolder(); } catch (e) { if (e && e.name === "AbortError") return; return showError(e); }
