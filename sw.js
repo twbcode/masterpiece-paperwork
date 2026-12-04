@@ -1,6 +1,6 @@
 // Offline support: keeps a copy of the program so it opens without internet.
 // A new version (new cache name) replaces the old copy the next time the program is opened online.
-const CACHE = "mpc-paperwork-1.1.2";
+const CACHE = "mpc-paperwork-1.3.0";
 const FILES = [
  "./",
  "index.html",
@@ -16,6 +16,7 @@ const FILES = [
  "py/pdfplumber-0.11.10-py3-none-any.b64.txt",
  "py/pypdf-6.17.0-py3-none-any.b64.txt",
  "py/reportlab-5.0.1-py3-none-any.b64.txt",
+ "fonts/Carlito-Bold.ttf",
  "fonts/Carlito-Regular.ttf",
  "fonts/DejaVuSansCondensed.ttf",
  "scripts/add_pay_qr.py.txt",
@@ -24,6 +25,7 @@ const FILES = [
  "scripts/build_estimate.py.txt",
  "scripts/build_invoice.py.txt",
  "scripts/mpc_engine.py.txt",
+ "scripts/mpc_two.py.txt",
  "icons/icon-192-maskable.png",
  "icons/icon-192.png",
  "icons/icon-512-maskable.png",
