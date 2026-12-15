@@ -244,11 +244,14 @@ function setupPad() {
     return o.toDataURL("image/png");
   };
   $("#go3").onclick = async () => {
-    const b = $("#go3"); b.disabled = true; b.innerHTML = '<span class="spin"></span> Signing…'; $("#err").innerHTML = "";
+    const b = $("#go3"); b.disabled = true; b.innerHTML = '<span class="spin"></span> Signing…';
+    $("#err").innerHTML = '<div class="note warn" id="wait-note" role="status">This can take up to a minute. Please don\'t click Sign again, refresh, or close this page.</div>';
+    const stay = (e) => { e.preventDefault(); e.returnValue = ""; }; window.addEventListener("beforeunload", stay); $("#dec").hidden = true;
     try {
       await call("sign", { name: $("#nm").value.trim(), signature: png(), method: mode, agree: true, can_open: $("#k2").checked });
+      window.removeEventListener("beforeunload", stay);
       viewWaiting();
-    } catch (e) { b.textContent = "Sign the contract"; ready(); $("#err").innerHTML = '<div class="note bad">' + esc(e.message) + "</div>"; }
+    } catch (e) { window.removeEventListener("beforeunload", stay); $("#dec").hidden = false; b.textContent = "Sign the contract"; ready(); $("#err").innerHTML = '<div class="note bad">' + esc(e.message) + "</div>"; }
   };
 }
 
@@ -264,7 +267,7 @@ function viewDecline() {
 }
 async function viewWaiting() {
   main.innerHTML = '<h1>Thank you!</h1><div class="card"><div class="row"><span class="spin"></span><span><b>Signed.</b> Preparing your signed copy…</span></div>' +
-    '<p class="muted">This takes a moment. A copy is also being emailed to ' + esc(info.customer_email) + '.</p></div>';
+    '<p class="muted">This takes a moment. A copy is also being emailed to ' + esc(info.customer_email) + '. Your signature is already saved, so if you need to leave this page, the copy will still reach you by email.</p></div>';
   for (let i = 0; i < 100; i++) {
     await new Promise(r => setTimeout(r, i < 10 ? 2500 : 6000));
     try {
