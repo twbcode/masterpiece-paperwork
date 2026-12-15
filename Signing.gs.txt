@@ -108,7 +108,7 @@ function doPost(e) {
 
 function handle(req) {
   var a = req.action;
-  if (a === "ping" || a === "create" || a === "status" || a === "signed_pdf" || a === "resend" || a === "void") {
+  if (a === "ping" || a === "create" || a === "status" || a === "signed_pdf" || a === "resend" || a === "void" || a === "email_doc") {
     var key = P.props().getProperty("OFFICE_KEY");
     if (!key || req.key !== key) return { ok: false, error: "The signing key isn't right. Check it in Settings." };
     if (a === "ping") return { ok: true, account: P.me() };
@@ -117,6 +117,7 @@ function handle(req) {
     if (a === "signed_pdf") { var env0 = load(req.id); if (!env0 || env0.status !== "completed") return { ok: false, error: "Not signed yet." }; return { ok: true, pdf: P.b64enc(P.readFile(req.id, "signed.pdf")), name: signedName(env0) }; }
     if (a === "resend") return resend(req.id);
     if (a === "void") return voidEnvelope(req.id, req.reason);
+    if (a === "email_doc") return emailDoc(req);
   }
   // the customer's signing page: id + private token
   var env = load(req.id);
@@ -404,6 +405,28 @@ function esc(s) { return String(s || "").replace(/[&<>"']/g, function (c) { retu
 function first(n) { return String(n || "").trim().split(/\s+/)[0] || "there"; }
 
 /* ================================================================ the email with the signing link */
+/* the office emails a finished document (the final invoice) to the customer as a PDF attachment */
+function emailDoc(req) {
+  var to = String(req.email || "").trim();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) return { ok: false, error: "That email address doesn't look right." };
+  var pdf = P.b64dec(String(req.pdf || ""));
+  if (pdf.length < 100 || String.fromCharCode(pdf[0], pdf[1], pdf[2], pdf[3]) !== "%PDF") return { ok: false, error: "The PDF is missing." };
+  if (pdf.length > 20 * 1024 * 1024) return { ok: false, error: "The PDF is too big to email." };
+  var name = String(req.doc_name || "Final Invoice").slice(0, 120), who = first(String(req.customer_name || ""));
+  var file = String(req.filename || name + ".pdf").replace(/[\\\/:*?"<>|]/g, "-").slice(0, 150);
+  var msg = String(req.message || "").slice(0, 2000);
+  P.sendMail({
+    to: to,
+    subject: "Your " + name + " from " + CONFIG.company,
+    html: '<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#1b2422;max-width:560px">' +
+      "<p>Hi " + esc(who) + ",</p><p>Your <b>" + esc(name) + "</b> is attached.</p>" +
+      (msg ? "<p>" + esc(msg).replace(/\n/g, "<br>") + "</p>" : "") +
+      "<p>Questions? Reply to this email or call " + CONFIG.phone + ".</p><p>" + CONFIG.company + "</p></div>",
+    text: "Hi " + who + ",\n\nYour " + name + " is attached.\n\n" + (msg ? msg + "\n\n" : "") + "Questions? Reply to this email or call " + CONFIG.phone + ".\n\n" + CONFIG.company,
+    attach: { bytes: pdf, name: file }
+  });
+  return { ok: true, sent_at: new Date().toISOString(), from: P.me() };
+}
 function sendRequestEmail(env, reminder) {
   var link = signLink(env), who = first(env.customer_name);
   var btn = '<a href="' + link + '" style="display:inline-block;background:#1f5c4b;color:#ffffff;text-decoration:none;font-weight:bold;padding:12px 22px;border-radius:6px">Review and sign</a>';

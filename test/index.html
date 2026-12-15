@@ -797,6 +797,40 @@ async function esignSend(job) {
     openJob(job.id, "contract");
   } catch (e) { unbusy(); showError(e); }
 }
+/* email the final invoice to the customer from the company account (same Google service as e-signatures) */
+async function emailInvoice(job) {
+  await sharedSettings();
+  if (!esignOn()) { const go2 = await ask({ title: "Email isn't set up", text: "Emails go out through the e-signature service. Add its link and key in Settings first.", buttons: [{ label: "Not now", value: false }, { label: "Open Settings", value: true, kind: "btn-primary" }] }); if (go2) go("settings"); return; }
+  const d = job.invoice;
+  const v = await new Promise((resolve) => {
+    $("#dlg-body").innerHTML = '<h3>Email the final invoice</h3><p class="muted">' + esc(job.name) + ' gets an email from ' + esc(SHARED.esign_account || "the company email") + ' with the final invoice attached.</p>' +
+      '<div class="field"><label for="ei-email">Customer\'s email</label><input type="email" id="ei-email" autocomplete="off" spellcheck="false" value="' + esc(job.email || "") + '"></div>' +
+      '<div class="field"><label for="ei-msg">Message (optional)</label><textarea id="ei-msg" rows="3" placeholder="Thank you for choosing Masterpiece!"></textarea></div>' +
+      '<div id="ei-err"></div><div class="row"><button type="button" class="btn btn-secondary" id="ei-no">Cancel</button><button type="button" class="btn btn-primary" id="ei-go">Send</button></div>';
+    const done = (x) => { dlg.removeEventListener("cancel", onCancel); if (dlg.open) dlg.close(); resolve(x); };
+    const onCancel = (e) => { e.preventDefault(); done(null); };
+    dlg.addEventListener("cancel", onCancel);
+    $("#ei-no").onclick = () => done(null);
+    $("#ei-go").onclick = () => {
+      const email = $("#ei-email").value.trim();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { $("#ei-err").innerHTML = '<div class="note bad">Type the customer\'s email address.</div>'; return; }
+      done({ email, message: $("#ei-msg").value.trim() });
+    };
+    if (!dlg.open) dlg.showModal(); $("#ei-email").focus();
+  });
+  if (!v) return;
+  try {
+    busy("Emailing the final invoice…");
+    const bytes = await readBytes(await dirAt(job.folder), d.file);
+    if (!bytes) throw new Error("The final invoice PDF is missing from the job's folder.");
+    let b64 = ""; for (let i = 0; i < bytes.length; i += 0x8000) b64 += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    const r = await esignCall("email_doc", { pdf: btoa(b64), email: v.email, message: v.message, customer_name: job.name, doc_name: "Final Invoice", filename: d.file });
+    job.email = v.email;
+    d.emailed = (d.emailed || []).concat([{ to: v.email, at: r.sent_at || nowIso(), file: d.file }]);
+    await saveJob(job); unbusy();
+    openJob(job.id, "invoice");
+  } catch (e) { unbusy(); showError(e); }
+}
 /* ask the service how waiting requests are doing; save signed copies into the job folders */
 let esignBusy = null;
 async function esignRefresh(jobs) {
@@ -2149,9 +2183,11 @@ async function viewJob() {
       (tab === "invoice" ? '<div class="note ok">' + (job.contract ? "All the documents are done and saved in the job\'s folder." : "The final invoice is saved in the job\'s folder.") + '</div>' : "") +
       '<button class="btn btn-primary btn-lg btn-block" type="button" id="primary">' + esc(primary[0]) + (primary[1] !== "home" ? " " + ARROW : "") + '</button>' +
       '<div class="row">' +
+        (tab === "invoice" && bytes ? '<button class="btn btn-secondary" type="button" id="ei">Email to customer</button>' : "") +
         '<button class="btn btn-secondary" type="button" id="dl"' + (bytes ? "" : " disabled") + '>Download PDF</button>' +
         (canEdit ? '<button class="btn btn-secondary" type="button" id="edit">Make changes</button>' : "") + '</div>' +
       (note ? '<p class="hint">' + esc(note) + '</p>' : "") +
+      (tab === "invoice" && d.emailed && d.emailed.length ? '<p class="hint" id="ei-sent">' + d.emailed.filter(m => m.file === d.file).map(m => "Emailed to " + esc(m.to) + ", " + esc(niceDateTime(m.at))).join("<br>") + '</p>' : "") +
       (tab === "contract" && bytes ? '<div id="es-slot"></div><div id="qr-slot"></div>' : "") +
       (bytes ? "" : '<div class="note bad">The PDF is missing from the job\'s folder.</div>') +
       (older.length ? '<details class="older"><summary>Earlier versions (' + older.length + ')</summary><ul>' + older.map((n, i) => '<li><span>' + esc(n) + '</span><button class="btn btn-text" type="button" data-old="' + i + '">Open</button></li>').join("") + '</ul></details>' : "") +
@@ -2159,6 +2195,7 @@ async function viewJob() {
     '<div class="paper" id="prev"></div>';
   $("#primary").addEventListener("click", () => primary[1] === "home" ? go("home") : go("job", { id: job.id, tab: primary[1] }));
   if (bytes) $("#dl").addEventListener("click", () => offerFile(d.file, bytes));
+  if ($("#ei")) $("#ei").addEventListener("click", () => emailInvoice(job));
   let shown = bytes;
   if (tab === "contract" && d.esign && d.esign.status === "completed" && d.esign.signed_file) shown = (await readBytes(await dirAt(job.folder), d.esign.signed_file)) || bytes;
   if (shown) renderPdf(shown, $("#prev"));
