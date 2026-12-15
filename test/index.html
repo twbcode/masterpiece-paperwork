@@ -754,7 +754,7 @@ async function esignCall(action, extra) {
   return j;
 }
 const signedFileName = (d) => d.file.replace(/\.pdf$/i, "") + " (Signed).pdf";
-const esignWaiting = (es) => !!es && (es.status === "sent" || es.status === "viewed");
+const esignWaiting = (es) => !!es && (es.status === "sent" || es.status === "viewed" || es.status === "signed");
 /* the contract is about to change: a waiting request would be for the old one, so it's cancelled */
 async function contractChanging(job) {
   const es = job.contract && job.contract.esign; if (!es) return;
@@ -797,12 +797,17 @@ async function esignSend(job) {
   } catch (e) { unbusy(); showError(e); }
 }
 /* ask the service how waiting requests are doing; save signed copies into the job folders */
-let esignBusy = false;
+let esignBusy = null;
 async function esignRefresh(jobs) {
-  if (esignBusy || !esignOn()) return false;
+  if (!esignOn()) return false;
+  while (esignBusy) { try { await esignBusy; } catch (_) {} }
+  let release; esignBusy = new Promise(r => { release = r; });
+  try { return await esignRefreshNow(jobs); } finally { esignBusy = null; release(); }
+}
+async function esignRefreshNow(jobs) {
   const list = (jobs || JOBS).filter(j => j.contract && esignWaiting(j.contract.esign));
   if (!list.length) return false;
-  esignBusy = true; let changed = false;
+  let changed = false;
   try {
     const r = await esignCall("status", { ids: list.map(j => j.contract.esign.id) });
     for (const it of r.items || []) {
@@ -821,7 +826,6 @@ async function esignRefresh(jobs) {
       }
     }
   } catch (e) { console.warn("e-signature check failed", e); }
-  finally { esignBusy = false; }
   return changed;
 }
 async function esignPanel(job, slot) {
@@ -845,10 +849,21 @@ async function esignPanel(job, slot) {
       '<button class="btn btn-secondary btn-block" type="button" id="es-send" data-needs-engine>Send for signature again</button>';
     $("#es-send").onclick = async () => { job.contract.esign_history = (d.esign_history || []).concat([es]); delete d.esign; esignSend(job); }; refreshReadyBits(); return;
   }
+  if (es.status === "signed") {
+    slot.innerHTML = '<div class="note ok"><b>' + esc(job.name) + ' signed</b><span>The signed copy is being put together and will be saved here in a few minutes.</span></div>' +
+      '<div class="row"><button class="btn btn-secondary" type="button" id="es-check">Check now</button></div>';
+    $("#es-check").onclick = async () => { busy("Checking…"); await esignRefresh([job]); unbusy(); openJob(job.id, "contract"); };
+    esignRefresh([job]).then(ch => { if (ch && current.name === "job" && current.id === job.id) openJob(job.id, "contract"); });
+    return;
+  }
   slot.innerHTML = '<div class="note warn"><b>Waiting for ' + esc(job.name) + ' to sign</b><span>Sent to ' + esc(es.email) + ' ' + esc(niceDateTime(es.sent_at)) + '.' +
       (es.status === "viewed" ? " They've opened it." : "") + '</span></div>' +
     '<div class="row"><button class="btn btn-secondary" type="button" id="es-check">Check now</button><button class="btn btn-secondary" type="button" id="es-again">Email it again</button><button class="btn btn-text btn-danger" type="button" id="es-cancel">Cancel request</button></div>';
-  $("#es-check").onclick = async () => { busy("Checking…"); const ch = await esignRefresh([job]); unbusy(); if (ch) openJob(job.id, "contract"); else await ask({ title: "Not signed yet", text: "The customer hasn't signed yet.", buttons: [{ label: "OK", value: true, kind: "btn-primary" }] }); };
+  $("#es-check").onclick = async () => {
+    busy("Checking…"); const ch = await esignRefresh([job]); unbusy();
+    if (ch || job.contract.esign.status !== es.status || es.status !== "sent" && es.status !== "viewed") return openJob(job.id, "contract");
+    await ask({ title: "Not signed yet", text: "The customer hasn't signed yet." + (es.status === "viewed" ? " They have opened it." : ""), buttons: [{ label: "OK", value: true, kind: "btn-primary" }] });
+  };
   $("#es-again").onclick = async () => { try { busy("Sending…"); await esignCall("resend", { id: es.id }); unbusy(); await ask({ title: "Sent again", text: "The email went to " + es.email + " again.", buttons: [{ label: "OK", value: true, kind: "btn-primary" }] }); } catch (e) { unbusy(); showError(e); } };
   $("#es-cancel").onclick = async () => {
     const ok = await ask({ title: "Cancel the signature request?", text: "The link in the email will stop working. You can send a new one later.", buttons: [{ label: "Keep it", value: false }, { label: "Cancel request", value: true, kind: "btn-primary" }] });
@@ -1169,6 +1184,7 @@ function jobStatus(j) {
   if (j.invoice) return ["Complete", "s3"];
   if (j.estimate && j.estimate.needsCheck && !j.contract) return ["Check the estimate", "s1"];
   const es = j.contract && j.contract.esign;
+  if (es && es.status === "signed") return ["Signed, copy coming", "s2"];
   if (es && (es.status === "sent" || es.status === "viewed")) return ["Waiting for signature", "s1"];
   if (es && es.status === "declined") return ["Signature declined", "s1"];
   if (j.contract) return ["Needs final invoice", "s2"];
@@ -2264,7 +2280,7 @@ async function viewSettings() {
       '<div><button class="btn btn-secondary" type="button" id="n-save">Save numbers</button></div><div id="n-msg" aria-live="polite"></div></div>' +
     '<div class="card"><div class="card-head"><h3>Blank forms</h3><p class="muted">The empty forms the documents are typed onto. Replace one when the company updates it. Documents already made don\'t change.</p></div><div class="settings-list">' + rows.join("") + '</div><div id="form-msg"></div></div>' +
     '<div class="card"><div class="card-head"><h3>E-signatures</h3><p class="muted">Send sales contracts for the customer to sign online. The email comes from the company\'s own Google email account, and the signed copy is saved to the job. Every computer that uses this paperwork folder gets these settings.</p></div>' +
-      (SHARED.esign_account ? '<div class="note ok">Connected. Emails go out from <b>' + esc(SHARED.esign_account) + '</b>.</div>' : "") +
+      (SHARED.esign_account ? '<div class="note ok"><span>Connected. Emails go out from <b>' + esc(SHARED.esign_account) + '</b>.</span></div>' : "") +
       '<div class="field"><label for="es-url">Signing service link</label><input type="url" id="es-url" autocomplete="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec" value="' + esc(SHARED.esign_url || "") + '"></div>' +
       '<div class="field"><label for="es-key">Signing key</label><input type="password" id="es-key" autocomplete="off" spellcheck="false" value="' + esc(SHARED.esign_key || "") + '"></div>' +
       '<div class="row"><button class="btn btn-secondary" type="button" id="es-save">Save and test</button>' + (SHARED.esign_url ? '<button class="btn btn-text btn-danger" type="button" id="es-off">Turn off</button>' : "") + '</div><div id="es-msg" aria-live="polite"></div></div>' +
