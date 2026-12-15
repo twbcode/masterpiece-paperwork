@@ -764,7 +764,7 @@ async function contractChanging(job) {
 }
 async function esignSend(job) {
   await sharedSettings();
-  if (!esignOn()) { const go2 = await ask({ title: "E-signatures aren't set up", text: "Add the signing service link and key in Settings first.", buttons: [{ label: "Not now", value: false }, { label: "Open Settings", value: true, kind: "btn-primary" }] }); if (go2) go("settings"); return; }
+  if (!esignOn() || !SHARED.esign_disclosure_signer) { const go2 = await ask({ title: "E-signatures aren't set up", text: "Add the signing service link, the key and who signs the homeowner disclosure in Settings first.", buttons: [{ label: "Not now", value: false }, { label: "Open Settings", value: true, kind: "btn-primary" }] }); if (go2) go("settings"); return; }
   const v = await new Promise((resolve) => {
     $("#dlg-body").innerHTML = '<h3>Send for signature</h3><p class="muted">' + esc(job.name) + ' gets an email from ' + esc(SHARED.esign_account || "the company email") + ' with a private link to read and sign the sales contract.</p>' +
       '<div class="field"><label for="es-email">Customer\'s email</label><input type="email" id="es-email" autocomplete="off" spellcheck="false" value="' + esc(job.email || "") + '"></div>' +
@@ -789,7 +789,8 @@ async function esignSend(job) {
     const f = await signFields(bytes);
     if (!f.fields || !f.fields.some(x => x.type === "signature")) throw new Error("The customer signature line (X____ Customer) couldn't be found on this contract.");
     let b64 = ""; for (let i = 0; i < bytes.length; i += 0x8000) b64 += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-    const r = await esignCall("create", { pdf: btoa(b64), fields: f.fields, pages: f.pages, email: v.email, message: v.message, customer_name: job.name, doc_name: job.contract.file.replace(/\.pdf$/i, ""), job: job.folder.join("/") });
+    const r = await esignCall("create", { pdf: btoa(b64), fields: f.fields, pages: f.pages, email: v.email, message: v.message, customer_name: job.name,
+      homeowner_disclosure: true, contractor_signer: SHARED.esign_disclosure_signer || "", doc_name: job.contract.file.replace(/\.pdf$/i, ""), job: job.folder.join("/") });
     job.email = v.email;
     job.contract.esign = { id: r.id, status: "sent", email: v.email, sent_at: nowIso(), file: job.contract.file };
     await saveJob(job); unbusy();
@@ -2283,6 +2284,8 @@ async function viewSettings() {
       (SHARED.esign_account ? '<div class="note ok"><span>Connected. Emails go out from <b>' + esc(SHARED.esign_account) + '</b>.</span></div>' : "") +
       '<div class="field"><label for="es-url">Signing service link</label><input type="url" id="es-url" autocomplete="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec" value="' + esc(SHARED.esign_url || "") + '"></div>' +
       '<div class="field"><label for="es-key">Signing key</label><input type="password" id="es-key" autocomplete="off" spellcheck="false" value="' + esc(SHARED.esign_key || "") + '"></div>' +
+      '<div class="field"><label for="es-who">Who signs the Idaho homeowner disclosure for Masterpiece</label><input type="text" id="es-who" autocomplete="off" placeholder="Full name, for example the owner" value="' + esc(SHARED.esign_disclosure_signer || "") + '">' +
+        '<span class="hint">Idaho Code § 45-525: before a contract over $2,000 for work on a home, the customer gets a disclosure signed by the contractor and acknowledges it. It\'s added to every contract sent for signature.</span></div>' +
       '<div class="row"><button class="btn btn-secondary" type="button" id="es-save">Save and test</button>' + (SHARED.esign_url ? '<button class="btn btn-text btn-danger" type="button" id="es-off">Turn off</button>' : "") + '</div><div id="es-msg" aria-live="polite"></div></div>' +
     '<div class="card"><div class="card-head"><h3>Handwriting reader</h3>' +
     (inArtifact ? '<p class="muted">In this preview, Read the handwriting uses your own Claude account. In the installed program it uses the reader key added here.</p></div>'
@@ -2292,13 +2295,14 @@ async function viewSettings() {
         '<div id="key-msg" aria-live="polite"></div>') + '</div>';
   $("#back").addEventListener("click", () => go("home"));
   $("#es-save").addEventListener("click", async () => {
-    const url = $("#es-url").value.trim(), key = $("#es-key").value.trim();
+    const url = $("#es-url").value.trim(), key = $("#es-key").value.trim(), who = $("#es-who").value.trim().replace(/\s+/g, " ");
+    if (who.length < 3) { $("#es-msg").innerHTML = '<div class="note bad">Type the name of the person who signs the homeowner disclosure for Masterpiece.</div>'; return; }
     if (!/^https:\/\/script\.google\.com\/(a\/macros\/[^/]+|macros)\/s\/[\w-]+\/exec$/.test(url) && !/^http:\/\/127\.0\.0\.1:\d+\/exec$/.test(url)) { $("#es-msg").innerHTML = '<div class="note bad">The link should look like https://script.google.com/macros/s/…/exec</div>'; return; }
     const keep = { esign_url: SHARED.esign_url, esign_key: SHARED.esign_key };
     SHARED.esign_url = url; SHARED.esign_key = key;
     try {
       const r = await esignCall("ping");
-      await saveShared({ esign_url: url, esign_key: key, esign_account: r.account || "" });
+      await saveShared({ esign_url: url, esign_key: key, esign_account: r.account || "", esign_disclosure_signer: who });
       await viewSettings(); $("#es-msg").innerHTML = '<div class="note ok">It works. Emails will come from ' + esc(r.account || "the company account") + '.</div>';
     } catch (e) { Object.assign(SHARED, keep); $("#es-msg").innerHTML = '<div class="note bad">' + esc(e.message) + '</div>'; }
   });

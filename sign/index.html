@@ -131,7 +131,9 @@ function viewClosed(text) {
   main.innerHTML = '<h1>' + esc(info.doc_name) + '</h1><div class="card"><div class="note warn">' + text + '</div><p class="muted">Questions? Call ' + esc(info.phone) + " or email " + esc(info.office_email) + ".</p></div>";
 }
 function viewSign() {
-  const name = info.customer_name;
+  const name = info.customer_name, hd = info.homeowner_disclosure;
+  const N = hd ? { read: 3, sign: 4 } : { read: 2, sign: 3 };
+  const acked = () => !hd || hd.acknowledged;
   main.innerHTML =
     '<div><p class="muted">For ' + esc(name) + '</p><h1>Review and sign your ' + esc(info.doc_name.replace(/^\S+\s+/, "")) + '</h1></div>' +
     (info.message ? '<div class="card"><p>' + esc(info.message).replace(/\n/g, "<br>") + '</p></div>' : "") +
@@ -146,17 +148,24 @@ function viewSign() {
         '<li><b>Your email address.</b> Tell us if it changes, so your copies reach you.</li>' +
         '<li><b>What you need.</b> A phone, tablet or computer with a current web browser that can show PDF files, an email account, and a way to save or print a PDF for your records.</li>' +
         '<li><b>Your copy.</b> After you sign, we email you the signed contract, and you can download it from this page.</li></ul>' +
-        '<p class="muted">Disclosure version ' + DISCLOSURE_VERSION + '</p></div></details>' +
+        '</div></details>' +
       '<label class="check"><input type="checkbox" id="k1"' + (info.consented ? " checked" : "") + '><span>I\'ve read the disclosure and I agree to use electronic records and signatures for this contract.</span></label>' +
       '<label class="check"><input type="checkbox" id="k2"' + (info.consented ? " checked" : "") + '><span>I can open and read the contract on this page.</span></label>' +
       '<div class="row"><button class="btn btn-primary" id="go1"' + (info.consented ? " hidden" : "") + '>Continue</button></div>' +
     '</section>' +
-    // 2. the contract
-    '<section class="card" id="c2"' + (info.consented ? "" : " hidden") + '><div class="head"><span class="step">2</span><h2>Read the contract</h2></div>' +
+    // 2. Idaho homeowner disclosure (Idaho Code 45-525), acknowledged before the contract is signed
+    (hd ? '<section class="card" id="cd"' + (info.consented ? "" : " hidden") + '><div class="head"><span class="step">2</span><h2>Homeowner disclosure</h2></div>' +
+      '<p>Before you sign a contract over $2,000 to build, alter or repair your home, Idaho law (Idaho Code § 45-525) requires ' + esc(hd.company) + ' to tell you:</p>' +
+      '<ol style="margin:0;padding-left:22px;display:grid;gap:8px">' + hd.items.map(t => '<li>' + esc(t) + '</li>').join("") + '</ol>' +
+      '<p class="muted" style="font-size:14.5px">Signed for ' + esc(hd.company) + ' by ' + esc(hd.signer) + '.</p>' +
+      '<label class="check"><input type="checkbox" id="kd"' + (hd.acknowledged ? " checked disabled" : "") + '><span>I received and read this disclosure statement before signing the contract.</span></label>' +
+      '<div class="row"><button class="btn btn-primary" id="god"' + (hd.acknowledged ? " hidden" : "") + '>Continue</button></div></section>' : "") +
+    // the contract
+    '<section class="card" id="c2"' + (info.consented && acked() ? "" : " hidden") + '><div class="head"><span class="step">' + N.read + '</span><h2>Read the contract</h2></div>' +
       '<div class="row"><button class="btn btn-secondary" id="dl0">Download a copy</button></div>' +
       '<div class="doc" id="doc"></div></section>' +
     // 3. sign
-    '<section class="card" id="c3"' + (info.consented ? "" : " hidden") + '><div class="head"><span class="step">3</span><h2>Sign</h2></div>' +
+    '<section class="card" id="c3"' + (info.consented && acked() ? "" : " hidden") + '><div class="head"><span class="step">' + N.sign + '</span><h2>Sign</h2></div>' +
       '<label class="f">Your full name<input type="text" id="nm" autocomplete="name" value="' + esc(name) + '"></label>' +
       '<div class="row"><div class="tabs" role="group" aria-label="How to sign"><button type="button" id="t-draw" aria-pressed="true">Draw</button><button type="button" id="t-type" aria-pressed="false">Type</button></div>' +
         '<button type="button" class="btn-link" id="clr">Clear</button></div>' +
@@ -172,10 +181,20 @@ function viewSign() {
     if (!k1.checked || !k2.checked) { alertIn("#c1", "Please tick both boxes to continue."); return; }
     $("#go1").disabled = true;
     try { await call("consent", { can_open: true }); } catch (e) { $("#go1").disabled = false; alertIn("#c1", e.message); return; }
-    $("#go1").hidden = true; $("#c2").hidden = false; $("#c3").hidden = false; k1.disabled = k2.disabled = true;
-    renderPdf(pdfBytes, $("#doc")); $("#c2").scrollIntoView({ behavior: "smooth", block: "start" });
+    $("#go1").hidden = true; k1.disabled = k2.disabled = true; info.consented = true;
+    const old = $("#c1 .note.bad"); if (old) old.remove();
+    if (!acked()) { $("#cd").hidden = false; $("#cd").scrollIntoView({ behavior: "smooth", block: "start" }); return; }
+    showContract();
   };
-  if (info.consented) { k1.disabled = k2.disabled = true; renderPdf(pdfBytes, $("#doc")); }
+  const showContract = () => { $("#c2").hidden = false; $("#c3").hidden = false; renderPdf(pdfBytes, $("#doc")); $("#c2").scrollIntoView({ behavior: "smooth", block: "start" }); };
+  if (hd && !hd.acknowledged) $("#god").onclick = async () => {
+    if (!$("#kd").checked) { alertIn("#cd", "Please tick the box to confirm you received the disclosure."); return; }
+    $("#god").disabled = true;
+    try { await call("acknowledge"); } catch (e) { $("#god").disabled = false; alertIn("#cd", e.message); return; }
+    hd.acknowledged = true; $("#god").hidden = true; $("#kd").disabled = true; const n = $("#cd .note.bad"); if (n) n.remove();
+    showContract();
+  };
+  if (info.consented) { k1.disabled = k2.disabled = true; if (acked()) renderPdf(pdfBytes, $("#doc")); }
   $("#dl0").onclick = () => download(pdfBytes, info.doc_name + ".pdf");
   setupPad();
   $("#dec").onclick = viewDecline;

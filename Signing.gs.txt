@@ -18,8 +18,18 @@ var CONFIG = {
   pdfLib: "https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js",
   timeZone: "America/Boise",
   linkDays: 30,
-  disclosureVersion: "2026-12-14"
+  disclosureVersion: "2026-12-14",
+  homeownerDisclosureVersion: "Idaho Code 45-525, 2026-12-15"
 };
+
+/* Idaho Code 45-525(2): before a residential contract over $2,000 the general contractor gives the
+   homeowner this signed statement, and the homeowner acknowledges receiving it. */
+var HOMEOWNER_DISCLOSURE = [
+  "You may require, at your expense, that the contractor obtain lien waivers from any subcontractors who supply services or materials for this project.",
+  "You may receive proof of the contractor's general liability insurance, including completed operations coverage, and of its workers' compensation insurance.",
+  "You may buy an extended policy of title insurance, which can cover certain liens that have not been filed or recorded.",
+  "You may require, at your expense, a surety bond in an amount up to the value of the construction project."
+];
 
 // pdf-lib waits for "ticks" with setTimeout, which Apps Script doesn't have.
 var setTimeout = typeof setTimeout === "function" ? setTimeout : function (f) { f(); return 0; };
@@ -113,6 +123,7 @@ function handle(req) {
   if (!env || !req.t || req.t !== env.token) return { ok: false, error: "This signing link isn't valid. Ask " + CONFIG.company + " to send it again." };
   if (a === "open") return openEnvelope(env, req);
   if (a === "consent") return consent(env, req);
+  if (a === "acknowledge") return acknowledge(env, req);
   if (a === "sign") return sign(env, req);
   if (a === "decline") return decline(env, req);
   if (a === "check") return { ok: true, status: env.status };
@@ -167,8 +178,10 @@ function createEnvelope(req) {
       message: String(req.message || "").slice(0, 2000),
       office_email: P.me(), job: String(req.job || "").slice(0, 200),
       original_sha256: P.sha256(pdf), original_bytes: pdf.length, pages: req.pages || 0,
-      fields: fields, disclosure_version: CONFIG.disclosureVersion, events: []
+      fields: fields, disclosure_version: CONFIG.disclosureVersion, events: [],
+      homeowner_disclosure: req.homeowner_disclosure ? { signer: String(req.contractor_signer || "").slice(0, 120), version: CONFIG.homeownerDisclosureVersion } : null
     };
+    if (env.homeowner_disclosure && !env.homeowner_disclosure.signer) return { ok: false, error: "Add the name of the person who signs the Idaho homeowner disclosure for the company (Settings)." };
     event(env, "created", null, { by: env.office_email, sha256: env.original_sha256 });
     P.writeFile(id, "original.pdf", pdf, "application/pdf");
     sendRequestEmail(env, false);
@@ -202,6 +215,8 @@ function openEnvelope(env, req) {
     ok: true, status: expired ? "expired" : env.status, company: CONFIG.company, phone: CONFIG.phone, office_email: env.office_email,
     doc_name: env.doc_name, customer_name: env.customer_name, customer_email: env.customer_email, message: env.message,
     consented: env.events.some(function (e) { return e.type === "consent"; }), disclosure_version: CONFIG.disclosureVersion,
+    homeowner_disclosure: env.homeowner_disclosure ? { signer: env.homeowner_disclosure.signer, items: HOMEOWNER_DISCLOSURE, company: CONFIG.company,
+      sent_at: env.created_at, acknowledged: env.events.some(function (e) { return e.type === "disclosure_ack"; }) } : null,
     signed_at: (env.events.filter(function (e) { return e.type === "signed"; })[0] || {}).at || "",
     pdf: expired && !done ? "" : P.b64enc(P.readFile(env.id, done ? "signed.pdf" : "original.pdf"))
   };
@@ -211,6 +226,13 @@ function consent(env, req) {
   event(env, "consent", req, { disclosure_version: CONFIG.disclosureVersion, can_open: !!req.can_open }); save(env);
   return { ok: true };
 }
+function acknowledge(env, req) {
+  if (env.status !== "viewed" && env.status !== "sent") return { ok: false, error: "This contract can't be signed now (" + env.status + ")." };
+  if (!env.homeowner_disclosure) return { ok: true };
+  if (!env.events.some(function (e) { return e.type === "consent"; })) return { ok: false, error: "Please agree to sign electronically first." };
+  if (!env.events.some(function (e) { return e.type === "disclosure_ack"; })) { event(env, "disclosure_ack", req, { version: env.homeowner_disclosure.version }); save(env); }
+  return { ok: true };
+}
 function sign(env, req) {
   var lock = P.lock();
   try {
@@ -218,6 +240,7 @@ function sign(env, req) {
     if (env.status !== "viewed" && env.status !== "sent") return { ok: false, error: env.status === "completed" || env.status === "signed" ? "This contract is already signed." : "This contract can't be signed now (" + env.status + ")." };
     if (Date.now() > Date.parse(env.expires_at)) return { ok: false, error: "This signing link has expired. Ask " + CONFIG.company + " to send it again." };
     if (!env.events.some(function (e) { return e.type === "consent"; })) return { ok: false, error: "Please agree to sign electronically first." };
+    if (env.homeowner_disclosure && !env.events.some(function (e) { return e.type === "disclosure_ack"; })) return { ok: false, error: "Please acknowledge the homeowner disclosure first." };
     var name = String(req.name || "").trim().replace(/\s+/g, " ");
     if (name.length < 2) return { ok: false, error: "Please type your full name." };
     if (!req.agree) return { ok: false, error: "Please confirm that you're signing this contract." };
@@ -298,8 +321,38 @@ async function buildSignedPdf(PDFLib, origBytes, sigPng, env, f) {
       page.drawText(f.fmtDate(signed.at), { x: fl.x0 + 4, y: fl.y + 1.5, size: 10, font: helv, color: ink });
     }
   });
+  var W = 612, H = 792, L = 54, y, pg;
+  if (env.homeowner_disclosure) {
+    var ack = env.events.filter(function (e) { return e.type === "disclosure_ack"; })[0];
+    var dp = doc.addPage([W, H]), dy = H - 64;
+    var dt = function (s, x, yy, size, font, color) { dp.drawText(ascii(s), { x: x, y: yy, size: size || 10.5, font: font || helv, color: color || ink }); };
+    var dwrap = function (s, x, size, width, font) {
+      var words = ascii(s).split(" "), line = "";
+      words.forEach(function (wd) { var t = line ? line + " " + wd : wd; if ((font || helv).widthOfTextAtSize(t, size) > width) { dt(line, x, dy, size, font); dy -= size + 4; line = wd; } else line = t; });
+      if (line) { dt(line, x, dy, size, font); dy -= size + 4; }
+    };
+    dt("Homeowner Disclosure Statement", L, dy, 18, bold); dy -= 20;
+    dt("Idaho Code Section 45-525  -  " + CONFIG.company, L, dy, 10, helv, grey); dy -= 28;
+    dwrap("Project: " + env.doc_name + "  (Envelope " + env.id + ")", L, 10.5, W - 2 * L); dy -= 6;
+    dwrap("Before you enter into a contract over $2,000 to build, alter or repair your home, Idaho law requires " + CONFIG.company + " to tell you the following:", L, 10.5, W - 2 * L); dy -= 6;
+    HOMEOWNER_DISCLOSURE.forEach(function (item, i) {
+      dt((i + 1) + ".", L + 4, dy, 10.5, bold);
+      dwrap(item, L + 22, 10.5, W - 2 * L - 22); dy -= 6;
+    });
+    dy -= 10;
+    dt("Contractor", L, dy, 12, bold); dy -= 16;
+    dwrap(CONFIG.company + ", by " + env.homeowner_disclosure.signer + ". Electronically signed and given to the homeowner " + f.fmt(env.created_at) + ".", L, 10.5, W - 2 * L);
+    dy -= 14;
+    dt("Homeowner's acknowledgment of receipt", L, dy, 12, bold); dy -= 16;
+    dwrap("I acknowledge that I received this disclosure statement before signing the contract.", L, 10.5, W - 2 * L); dy -= 4;
+    var sc3 = Math.min(170 / img.width, 34 / img.height); dp.drawImage(img, { x: L, y: dy - 30, width: img.width * sc3, height: img.height * sc3 });
+    dy -= 40;
+    dt(signed.name + "  (" + env.customer_email + ")", L, dy, 10.5); dy -= 15;
+    dt("Acknowledged " + f.fmt(ack ? ack.at : signed.at) + (ack && ack.ip ? "   IP " + ack.ip : ""), L, dy, 9, helv, grey); dy -= 13;
+    dt("The contract was signed after this, " + f.fmt(signed.at) + ".", L, dy, 9, helv, grey);
+  }
   // signature certificate
-  var W = 612, H = 792, pg = doc.addPage([W, H]), y = H - 60, L = 54;
+  pg = doc.addPage([W, H]); y = H - 60;
   var text = function (s, x, yy, size, font, color) { pg.drawText(ascii(s), { x: x, y: yy, size: size || 10, font: font || helv, color: color || ink }); };
   var wrap = function (s, x, size, width, font) {
     var words = ascii(s).split(" "), line = "";
@@ -309,7 +362,7 @@ async function buildSignedPdf(PDFLib, origBytes, sigPng, env, f) {
   text("Signature Certificate", L, y, 18, bold); y -= 22;
   text(CONFIG.company, L, y, 10, helv, grey); y -= 26;
   var rows = [["Document", env.doc_name], ["Envelope ID", env.id], ["Status", "Completed"],
-    ["Contract pages", String(pages.length)], ["Sent by", env.office_email || CONFIG.company], ["Sent to", env.customer_name + " <" + env.customer_email + ">"]];
+    ["Contract pages", String(pages.length) + (env.homeowner_disclosure ? " (plus the homeowner disclosure page)" : "")], ["Sent by", env.office_email || CONFIG.company], ["Sent to", env.customer_name + " <" + env.customer_email + ">"]];
   rows.forEach(function (r) { text(r[0], L, y, 9, bold, grey); text(r[1], L + 110, y, 10); y -= 15; });
   y -= 10;
   text("Signer", L, y, 12, bold); y -= 16;
@@ -321,12 +374,12 @@ async function buildSignedPdf(PDFLib, origBytes, sigPng, env, f) {
   text("(" + (signed.method === "typed" ? "typed" : "drawn") + ")", L + 280, y, 8, helv, grey); y -= 46;
   text("Verified by", L, y, 9, bold, grey); text("A private signing link emailed to " + env.customer_email, L + 110, y, 10); y -= 24;
   text("History", L, y, 12, bold); y -= 16;
-  var label = { created: "Created", emailed: "Emailed for signature", viewed: "Opened", consent: "Agreed to sign electronically", signed: "Signed" };
+  var label = { created: "Created", emailed: "Emailed for signature", viewed: "Opened", consent: "Agreed to sign electronically", disclosure_ack: "Acknowledged disclosure", signed: "Signed" };
   env.events.filter(function (e) { return label[e.type]; }).forEach(function (e) {
     if (y < 120) return;
     var who = e.type === "created" ? (e.by || "") : e.type === "emailed" ? "to " + e.to + (e.reminder ? " (reminder)" : "") : (e.ip ? "IP " + e.ip : "");
     text(f.fmt(e.at), L, y, 8.5, helv, grey); text(label[e.type], L + 150, y, 9, bold); text(who, L + 300, y, 8.5, helv, grey); y -= 12;
-    if (e.ua && (e.type === "consent" || e.type === "signed")) { text(browserName(e.ua), L + 150, y, 7.5, helv, grey); y -= 11; }
+    if (e.ua && (e.type === "consent" || e.type === "disclosure_ack" || e.type === "signed")) { text(browserName(e.ua), L + 150, y, 7.5, helv, grey); y -= 11; }
   });
   y -= 12;
   text("Document fingerprint", L, y, 12, bold); y -= 15;
