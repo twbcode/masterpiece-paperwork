@@ -1,0 +1,369 @@
+/* Masterpiece e-signatures
+ *
+ * Runs in Google Apps Script under the company's Google account (mpce@...), so every email to a
+ * customer comes from that address. The paperwork program sends a sales contract here; the customer
+ * gets a private link, reads the contract, agrees to sign electronically and signs; the signed
+ * contract (with a signature certificate page) is emailed to the customer and the office and kept
+ * in the account's Google Drive, in the "Masterpiece e-signatures" folder.
+ *
+ * Setup (once): paste this whole file into a new Apps Script project, run setup(), allow access,
+ * then Deploy > New deployment > Web app (Execute as: Me, Who has access: Anyone). The log from
+ * setup() shows the signing key to put in the paperwork program's Settings with the web app URL.
+ */
+var CONFIG = {
+  company: "Masterpiece Construction Experts",
+  phone: "208-288-1784",
+  folderName: "Masterpiece e-signatures",
+  signPage: "https://twbcode.github.io/masterpiece-paperwork/sign/",
+  pdfLib: "https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js",
+  timeZone: "America/Boise",
+  linkDays: 30,
+  disclosureVersion: "2026-12-14"
+};
+
+// pdf-lib waits for "ticks" with setTimeout, which Apps Script doesn't have.
+var setTimeout = typeof setTimeout === "function" ? setTimeout : function (f) { f(); return 0; };
+
+/* ================================================================ platform (Apps Script; replaced in tests) */
+var P = {
+  props: function () { return PropertiesService.getScriptProperties(); },
+  lock: function () { var l = LockService.getScriptLock(); l.waitLock(20000); return l; },
+  now: function () { return new Date().toISOString(); },
+  random: function () { return Utilities.getUuid().replace(/-/g, "") + Utilities.getUuid().replace(/-/g, ""); },
+  sha256: function (bytes) { return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, toSigned(bytes)).map(function (b) { return ("0" + (b & 255).toString(16)).slice(-2); }).join(""); },
+  b64dec: function (s) { return Uint8Array.from(Utilities.base64Decode(s), function (b) { return b & 255; }); },
+  b64enc: function (bytes) { return Utilities.base64Encode(toSigned(bytes)); },
+  me: function () { try { return Session.getEffectiveUser().getEmail(); } catch (e) { return ""; } },
+  folder: function () {
+    var p = P.props(), id = p.getProperty("FOLDER_ID");
+    if (id) { try { return DriveApp.getFolderById(id); } catch (e) {} }
+    var f = DriveApp.createFolder(CONFIG.folderName); p.setProperty("FOLDER_ID", f.getId()); return f;
+  },
+  envFolder: function (id, create) {
+    var root = P.folder(), it = root.getFoldersByName(id);
+    if (it.hasNext()) return it.next();
+    return create ? root.createFolder(id) : null;
+  },
+  writeFile: function (id, name, bytes, mime) {
+    var f = P.envFolder(id, true), it = f.getFilesByName(name);
+    while (it.hasNext()) it.next().setTrashed(true);
+    f.createFile(Utilities.newBlob(toSigned(bytes), mime || "application/octet-stream", name));
+  },
+  readFile: function (id, name) {
+    var f = P.envFolder(id, false); if (!f) return null;
+    var it = f.getFilesByName(name); if (!it.hasNext()) return null;
+    return Uint8Array.from(it.next().getBlob().getBytes(), function (b) { return b & 255; });
+  },
+  sendMail: function (m) {
+    var o = { to: m.to, subject: m.subject, htmlBody: m.html, body: m.text, name: CONFIG.company, replyTo: P.me() || undefined };
+    if (m.attach) o.attachments = [Utilities.newBlob(toSigned(m.attach.bytes), "application/pdf", m.attach.name)];
+    MailApp.sendEmail(o);
+  },
+  decode: function (bytes) { return Utilities.newBlob(toSigned(bytes)).getDataAsString("UTF-8"); },
+  encode: function (str) { return Uint8Array.from(Utilities.newBlob(str).getBytes(), function (b) { return b & 255; }); },
+  fmt: function (iso) { return Utilities.formatDate(new Date(iso), CONFIG.timeZone, "MMM d, yyyy h:mm:ss a z"); },
+  fmtDate: function (iso) { return Utilities.formatDate(new Date(iso), CONFIG.timeZone, "MM/dd/yyyy"); },
+  pdfLib: function () {
+    if (typeof PDFLib === "undefined") (0, eval)(UrlFetchApp.fetch(CONFIG.pdfLib).getContentText());   // global eval: defines PDFLib
+    return PDFLib;
+  },
+  signPage: function () { return P.props().getProperty("SIGN_PAGE") || CONFIG.signPage; },
+  deployment: function () { try { var u = ScriptApp.getService().getUrl() || ""; var m = /\/s\/([^/]+)\//.exec(u); return m ? m[1] : ""; } catch (e) { return ""; } }
+};
+function toSigned(bytes) { var a = new Array(bytes.length); for (var i = 0; i < bytes.length; i++) { var b = bytes[i] & 255; a[i] = b > 127 ? b - 256 : b; } return a; }
+
+/* ================================================================ setup */
+function setup() {
+  var p = P.props();
+  if (!p.getProperty("OFFICE_KEY")) p.setProperty("OFFICE_KEY", P.random().slice(0, 40));
+  P.folder();
+  var has = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === "finishPending"; });
+  if (!has) ScriptApp.newTrigger("finishPending").timeBased().everyMinutes(5).create();
+  P.pdfLib();
+  Logger.log("Signing key (put this in the paperwork program's Settings): " + p.getProperty("OFFICE_KEY"));
+  Logger.log("Signed contracts are kept in Google Drive, folder: " + CONFIG.folderName);
+  Logger.log("Next: Deploy > New deployment > Web app, Execute as: Me, Who has access: Anyone.");
+}
+
+/* ================================================================ web app */
+function doGet() {
+  return ContentService.createTextOutput("Masterpiece e-signature service is running.");
+}
+function doPost(e) {
+  var out;
+  try { out = handle(JSON.parse(e.postData.contents)); }
+  catch (err) { out = { ok: false, error: String((err && err.message) || err) }; }
+  return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function handle(req) {
+  var a = req.action;
+  if (a === "ping" || a === "create" || a === "status" || a === "signed_pdf" || a === "resend" || a === "void") {
+    var key = P.props().getProperty("OFFICE_KEY");
+    if (!key || req.key !== key) return { ok: false, error: "The signing key isn't right. Check it in Settings." };
+    if (a === "ping") return { ok: true, account: P.me() };
+    if (a === "create") return createEnvelope(req);
+    if (a === "status") return { ok: true, items: (req.ids || []).map(statusOf) };
+    if (a === "signed_pdf") { var env0 = load(req.id); if (!env0 || env0.status !== "completed") return { ok: false, error: "Not signed yet." }; return { ok: true, pdf: P.b64enc(P.readFile(req.id, "signed.pdf")), name: signedName(env0) }; }
+    if (a === "resend") return resend(req.id);
+    if (a === "void") return voidEnvelope(req.id, req.reason);
+  }
+  // the customer's signing page: id + private token
+  var env = load(req.id);
+  if (!env || !req.t || req.t !== env.token) return { ok: false, error: "This signing link isn't valid. Ask " + CONFIG.company + " to send it again." };
+  if (a === "open") return openEnvelope(env, req);
+  if (a === "consent") return consent(env, req);
+  if (a === "sign") return sign(env, req);
+  if (a === "decline") return decline(env, req);
+  if (a === "check") return { ok: true, status: env.status };
+  if (a === "download") {
+    var done = env.status === "completed";
+    return { ok: true, pdf: P.b64enc(P.readFile(env.id, done ? "signed.pdf" : "original.pdf")), name: done ? signedName(env) : env.doc_name + ".pdf" };
+  }
+  return { ok: false, error: "Unknown request." };
+}
+
+/* ================================================================ records */
+function load(id) {
+  if (!/^[a-f0-9]{16,64}$/.test(String(id || ""))) return null;
+  var b = P.readFile(id, "record.json"); if (!b) return null;
+  return JSON.parse(P.decode(b));
+}
+function save(env) { P.writeFile(env.id, "record.json", P.encode(JSON.stringify(env, null, 1)), "application/json"); }
+function event(env, type, req, extra) {
+  var ev = { type: type, at: P.now() };
+  if (req) { if (req.ip) ev.ip = String(req.ip).slice(0, 64); if (req.ua) ev.ua = String(req.ua).slice(0, 300); if (req.tz) ev.tz = String(req.tz).slice(0, 64); }
+  for (var k in (extra || {})) ev[k] = extra[k];
+  env.events.push(ev); return ev;
+}
+function statusOf(id) {
+  var env = load(id); if (!env) return { id: id, status: "missing" };
+  var s = env.events.filter(function (e) { return e.type === "signed"; })[0];
+  var d = env.events.filter(function (e) { return e.type === "declined"; })[0];
+  var v = env.events.filter(function (e) { return e.type === "viewed"; })[0];
+  return { id: id, status: env.status, signed_at: s ? s.at : "", signer: s ? s.name : "", declined_reason: d ? d.reason : "", viewed_at: v ? v.at : "", completed_at: env.completed_at || "" };
+}
+function signedName(env) { return env.doc_name + " (Signed).pdf"; }
+function signLink(env) {
+  return P.signPage() + "?s=" + encodeURIComponent(P.deployment()) + "&id=" + env.id + "&t=" + env.token;
+}
+
+/* ================================================================ office actions */
+function createEnvelope(req) {
+  var email = String(req.email || "").trim();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return { ok: false, error: "That customer email doesn't look right." };
+  var pdf = P.b64dec(req.pdf || "");
+  if (pdf.length < 100 || String.fromCharCode.apply(null, pdf.slice(0, 5)) !== "%PDF-") return { ok: false, error: "The contract PDF didn't come through." };
+  var fields = (req.fields || []).filter(function (f) { return f && (f.type === "signature" || f.type === "date"); });
+  if (!fields.some(function (f) { return f.type === "signature"; })) return { ok: false, error: "The contract's signature line couldn't be found." };
+  var lock = P.lock();
+  try {
+    var id = P.random().slice(0, 24);
+    var env = {
+      id: id, token: P.random().slice(0, 48), status: "sent", created_at: P.now(),
+      expires_at: new Date(Date.now() + CONFIG.linkDays * 864e5).toISOString(),
+      doc_name: String(req.doc_name || "Sales Contract").slice(0, 120),
+      customer_name: String(req.customer_name || "").slice(0, 120), customer_email: email,
+      message: String(req.message || "").slice(0, 2000),
+      office_email: P.me(), job: String(req.job || "").slice(0, 200),
+      original_sha256: P.sha256(pdf), original_bytes: pdf.length, pages: req.pages || 0,
+      fields: fields, disclosure_version: CONFIG.disclosureVersion, events: []
+    };
+    event(env, "created", null, { by: env.office_email, sha256: env.original_sha256 });
+    P.writeFile(id, "original.pdf", pdf, "application/pdf");
+    sendRequestEmail(env, false);
+    event(env, "emailed", null, { to: email });
+    save(env);
+    var p = P.props(), list = JSON.parse(p.getProperty("OPEN") || "[]"); list.push(id); p.setProperty("OPEN", JSON.stringify(list.slice(-400)));
+    return { ok: true, id: id, link: signLink(env), status: "sent" };
+  } finally { lock.releaseLock(); }
+}
+function resend(id) {
+  var env = load(id); if (!env) return { ok: false, error: "Not found." };
+  if (env.status !== "sent" && env.status !== "viewed") return { ok: false, error: "It can't be sent again (it's " + env.status + ")." };
+  env.expires_at = new Date(Date.now() + CONFIG.linkDays * 864e5).toISOString();
+  sendRequestEmail(env, true); event(env, "emailed", null, { to: env.customer_email, reminder: true }); save(env);
+  return { ok: true };
+}
+function voidEnvelope(id, reason) {
+  var env = load(id); if (!env) return { ok: false, error: "Not found." };
+  if (env.status === "completed" || env.status === "signed") return { ok: false, error: "It's already signed." };
+  env.status = "voided"; event(env, "voided", null, { by: P.me(), reason: String(reason || "").slice(0, 300) }); save(env);
+  return { ok: true };
+}
+
+/* ================================================================ the customer's steps */
+function openEnvelope(env, req) {
+  var expired = env.status !== "completed" && env.status !== "voided" && env.status !== "declined" && Date.now() > Date.parse(env.expires_at);
+  if (env.status === "sent") env.status = "viewed";
+  event(env, "viewed", req); save(env);
+  var done = env.status === "completed";
+  return {
+    ok: true, status: expired ? "expired" : env.status, company: CONFIG.company, phone: CONFIG.phone, office_email: env.office_email,
+    doc_name: env.doc_name, customer_name: env.customer_name, customer_email: env.customer_email, message: env.message,
+    consented: env.events.some(function (e) { return e.type === "consent"; }), disclosure_version: CONFIG.disclosureVersion,
+    signed_at: (env.events.filter(function (e) { return e.type === "signed"; })[0] || {}).at || "",
+    pdf: expired && !done ? "" : P.b64enc(P.readFile(env.id, done ? "signed.pdf" : "original.pdf"))
+  };
+}
+function consent(env, req) {
+  if (env.status !== "viewed" && env.status !== "sent") return { ok: false, error: "This contract can't be signed now (" + env.status + ")." };
+  event(env, "consent", req, { disclosure_version: CONFIG.disclosureVersion, can_open: !!req.can_open }); save(env);
+  return { ok: true };
+}
+function sign(env, req) {
+  var lock = P.lock();
+  try {
+    env = load(env.id);
+    if (env.status !== "viewed" && env.status !== "sent") return { ok: false, error: env.status === "completed" || env.status === "signed" ? "This contract is already signed." : "This contract can't be signed now (" + env.status + ")." };
+    if (Date.now() > Date.parse(env.expires_at)) return { ok: false, error: "This signing link has expired. Ask " + CONFIG.company + " to send it again." };
+    if (!env.events.some(function (e) { return e.type === "consent"; })) return { ok: false, error: "Please agree to sign electronically first." };
+    var name = String(req.name || "").trim().replace(/\s+/g, " ");
+    if (name.length < 2) return { ok: false, error: "Please type your full name." };
+    if (!req.agree) return { ok: false, error: "Please confirm that you're signing this contract." };
+    var png = P.b64dec(String(req.signature || "").replace(/^data:image\/png;base64,/, ""));
+    if (png.length < 100 || png[1] !== 0x50 || png[2] !== 0x4e || png[3] !== 0x47) return { ok: false, error: "Please add your signature." };
+    var orig = P.readFile(env.id, "original.pdf");
+    if (P.sha256(orig) !== env.original_sha256) return { ok: false, error: "This contract was changed after it was sent. Ask " + CONFIG.company + " to send it again." };
+    P.writeFile(env.id, "signature.png", png, "image/png");
+    env.status = "signed";
+    event(env, "signed", req, { name: name.slice(0, 120), method: req.method === "type" ? "typed" : "drawn", email: env.customer_email, signature_sha256: P.sha256(png) });
+    save(env);
+  } finally { lock.releaseLock(); }
+  // the signed PDF is put together now (and, if that's cut short, by finishPending within 5 minutes)
+  finish(env.id).catch(function (err) { console.error("finish failed", env.id, err); });
+  return { ok: true, status: "signed" };
+}
+function decline(env, req) {
+  if (env.status !== "viewed" && env.status !== "sent") return { ok: false, error: "This contract can't be declined now (" + env.status + ")." };
+  env.status = "declined"; event(env, "declined", req, { reason: String(req.reason || "").slice(0, 1000) }); save(env);
+  P.sendMail({ to: env.office_email, subject: env.customer_name + " declined to sign: " + env.doc_name,
+    html: "<p>" + esc(env.customer_name) + " (" + esc(env.customer_email) + ") declined to sign <b>" + esc(env.doc_name) + "</b>.</p>" + (req.reason ? "<p>Their reason: " + esc(req.reason) + "</p>" : ""),
+    text: env.customer_name + " declined to sign " + env.doc_name + ". " + (req.reason ? "Reason: " + req.reason : "") });
+  return { ok: true };
+}
+
+/* ================================================================ putting the signed contract together */
+function finishPending() {
+  var p = P.props(), list = JSON.parse(p.getProperty("OPEN") || "[]"), keep = [];
+  var chain = Promise.resolve();
+  list.forEach(function (id) {
+    var env = load(id); if (!env) return;
+    if (env.status === "signed") { keep.push(id); chain = chain.then(function () { return finish(id); }).catch(function (e) { console.error(e); }); }
+    else if (env.status === "sent" || env.status === "viewed") keep.push(id);
+  });
+  p.setProperty("OPEN", JSON.stringify(keep));
+  return chain;
+}
+async function finish(id) {
+  var env = load(id);
+  if (!env || env.status !== "signed") return;
+  var bytes = await buildSignedPdf(P.pdfLib(), P.readFile(id, "original.pdf"), P.readFile(id, "signature.png"), env, { fmt: P.fmt, fmtDate: P.fmtDate });
+  var lock = P.lock();
+  try {
+    env = load(id); if (env.status !== "signed") return;
+    P.writeFile(id, "signed.pdf", bytes, "application/pdf");
+    env.signed_sha256 = P.sha256(bytes); env.completed_at = P.now(); env.status = "completed";
+    event(env, "completed", null, { sha256: env.signed_sha256 });
+    save(env);
+  } finally { lock.releaseLock(); }
+  var att = { name: signedName(env), bytes: bytes };
+  P.sendMail({ to: env.customer_email, subject: "Your signed " + env.doc_name + " from " + CONFIG.company, attach: att,
+    html: "<p>Hi " + esc(first(env.customer_name)) + ",</p><p>Thank you. Your signed copy of <b>" + esc(env.doc_name) + "</b> is attached. Please keep it for your records.</p>" +
+      "<p>Questions? Reply to this email or call " + CONFIG.phone + ".</p><p>" + CONFIG.company + "</p>",
+    text: "Your signed copy of " + env.doc_name + " is attached. Questions? Reply to this email or call " + CONFIG.phone + "." });
+  P.sendMail({ to: env.office_email, subject: "Signed: " + env.doc_name + " (" + env.customer_name + ")", attach: att,
+    html: "<p><b>" + esc(env.customer_name) + "</b> signed <b>" + esc(env.doc_name) + "</b>. The signed copy is attached, and the paperwork program will save it to the job.</p>",
+    text: env.customer_name + " signed " + env.doc_name + "." });
+  env = load(id); event(env, "copies_emailed", null, { to: [env.customer_email, env.office_email] }); save(env);
+}
+
+/* Stamps the signature and date on the contract and adds a signature certificate page. */
+async function buildSignedPdf(PDFLib, origBytes, sigPng, env, f) {
+  var doc = await PDFLib.PDFDocument.load(origBytes);
+  var helv = await doc.embedFont(PDFLib.StandardFonts.Helvetica), bold = await doc.embedFont(PDFLib.StandardFonts.HelveticaBold);
+  var img = await doc.embedPng(sigPng);
+  var signed = env.events.filter(function (e) { return e.type === "signed"; })[0];
+  var grey = PDFLib.rgb(0.35, 0.35, 0.35), ink = PDFLib.rgb(0.08, 0.1, 0.2);
+  var pages = doc.getPages();
+  env.fields.forEach(function (fl) {
+    var page = pages[Math.min(fl.page, pages.length - 1)];
+    if (fl.type === "signature") {
+      // as big as fits between the line and the printed text above it (a little overlap of the line itself is fine)
+      var maxW = fl.x1 - fl.x0 - 4, maxH = Math.max(14, Math.min(30, (fl.room || 24) + 2)), sc = Math.min(maxW / img.width, maxH / img.height);
+      var w = img.width * sc, h = img.height * sc;
+      page.drawImage(img, { x: fl.x0 + 2, y: fl.y - 2, width: w, height: h });
+      page.drawText(ascii("Signed electronically - ID " + env.id.slice(0, 12)), { x: fl.x0 + 2, y: fl.y - 7.5, size: 4.5, font: helv, color: grey });
+    } else if (fl.type === "date") {
+      page.drawText(f.fmtDate(signed.at), { x: fl.x0 + 4, y: fl.y + 1.5, size: 10, font: helv, color: ink });
+    }
+  });
+  // signature certificate
+  var W = 612, H = 792, pg = doc.addPage([W, H]), y = H - 60, L = 54;
+  var text = function (s, x, yy, size, font, color) { pg.drawText(ascii(s), { x: x, y: yy, size: size || 10, font: font || helv, color: color || ink }); };
+  var wrap = function (s, x, size, width, font) {
+    var words = ascii(s).split(" "), line = "";
+    words.forEach(function (wd) { var t = line ? line + " " + wd : wd; if ((font || helv).widthOfTextAtSize(t, size) > width) { text(line, x, y, size, font); y -= size + 3; line = wd; } else line = t; });
+    if (line) { text(line, x, y, size, font); y -= size + 3; }
+  };
+  text("Signature Certificate", L, y, 18, bold); y -= 22;
+  text(CONFIG.company, L, y, 10, helv, grey); y -= 26;
+  var rows = [["Document", env.doc_name], ["Envelope ID", env.id], ["Status", "Completed"],
+    ["Contract pages", String(pages.length)], ["Sent by", env.office_email || CONFIG.company], ["Sent to", env.customer_name + " <" + env.customer_email + ">"]];
+  rows.forEach(function (r) { text(r[0], L, y, 9, bold, grey); text(r[1], L + 110, y, 10); y -= 15; });
+  y -= 10;
+  text("Signer", L, y, 12, bold); y -= 16;
+  text("Name", L, y, 9, bold, grey); text(signed.name, L + 110, y, 10); y -= 15;
+  text("Email", L, y, 9, bold, grey); text(env.customer_email, L + 110, y, 10); y -= 15;
+  text("Signed", L, y, 9, bold, grey); text(f.fmt(signed.at), L + 110, y, 10); y -= 15;
+  text("Signature", L, y, 9, bold, grey);
+  var sc2 = Math.min(160 / img.width, 36 / img.height); pg.drawImage(img, { x: L + 110, y: y - 28, width: img.width * sc2, height: img.height * sc2 });
+  text("(" + (signed.method === "typed" ? "typed" : "drawn") + ")", L + 280, y, 8, helv, grey); y -= 46;
+  text("Verified by", L, y, 9, bold, grey); text("A private signing link emailed to " + env.customer_email, L + 110, y, 10); y -= 24;
+  text("History", L, y, 12, bold); y -= 16;
+  var label = { created: "Created", emailed: "Emailed for signature", viewed: "Opened", consent: "Agreed to sign electronically", signed: "Signed" };
+  env.events.filter(function (e) { return label[e.type]; }).forEach(function (e) {
+    if (y < 120) return;
+    var who = e.type === "created" ? (e.by || "") : e.type === "emailed" ? "to " + e.to + (e.reminder ? " (reminder)" : "") : (e.ip ? "IP " + e.ip : "");
+    text(f.fmt(e.at), L, y, 8.5, helv, grey); text(label[e.type], L + 150, y, 9, bold); text(who, L + 300, y, 8.5, helv, grey); y -= 12;
+    if (e.ua && (e.type === "consent" || e.type === "signed")) { text(browserName(e.ua), L + 150, y, 7.5, helv, grey); y -= 11; }
+  });
+  y -= 12;
+  text("Document fingerprint", L, y, 12, bold); y -= 15;
+  wrap("SHA-256 of the contract as sent, before signing: " + env.original_sha256, L, 8.5, W - 2 * L);
+  wrap("The signer could not change the contract. Its pages above are the pages that were sent, with only the signature and date added.", L, 8.5, W - 2 * L);
+  y -= 8;
+  text("Electronic signature consent", L, y, 12, bold); y -= 15;
+  wrap("Before signing, the signer agreed to use electronic records and signatures (disclosure version " + env.disclosure_version + "), confirmed they could open and read the contract, " +
+    "and confirmed that their electronic signature is the legal equivalent of their handwritten signature (U.S. ESIGN Act, 15 U.S.C. 7001, and the Idaho Uniform Electronic Transactions Act). " +
+    "A signed copy was emailed to the signer and to " + CONFIG.company + ".", L, 8.5, W - 2 * L);
+  doc.setTitle(env.doc_name + " (Signed)"); doc.setProducer(CONFIG.company + " e-signatures"); doc.setModificationDate(new Date(signed.at));
+  return await doc.save({ useObjectStreams: false });
+}
+function browserName(ua) {
+  var b = /Edg\//.test(ua) ? "Edge" : /CriOS|Chrome\//.test(ua) ? "Chrome" : /Firefox\//.test(ua) ? "Firefox" : /Safari\//.test(ua) ? "Safari" : "Browser";
+  var o = /iPhone|iPad/.test(ua) ? "iPhone/iPad" : /Android/.test(ua) ? "Android" : /Windows/.test(ua) ? "Windows" : /Mac OS X/.test(ua) ? "Mac" : "";
+  return b + (o ? " on " + o : "");
+}
+function ascii(s) { return String(s || "").replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, "-").normalize("NFKD").replace(/[^\x20-\x7e]/g, ""); }
+function esc(s) { return String(s || "").replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+function first(n) { return String(n || "").trim().split(/\s+/)[0] || "there"; }
+
+/* ================================================================ the email with the signing link */
+function sendRequestEmail(env, reminder) {
+  var link = signLink(env), who = first(env.customer_name);
+  var btn = '<a href="' + link + '" style="display:inline-block;background:#1f5c4b;color:#ffffff;text-decoration:none;font-weight:bold;padding:12px 22px;border-radius:6px">Review and sign</a>';
+  P.sendMail({
+    to: env.customer_email,
+    subject: (reminder ? "Reminder: " : "") + "Please sign your " + env.doc_name.replace(/^\S+\s+/, "") + " from " + CONFIG.company,
+    html: '<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#1b2422;max-width:560px">' +
+      "<p>Hi " + esc(who) + ",</p><p>Here is your <b>" + esc(env.doc_name) + "</b> to review and sign.</p>" +
+      (env.message ? "<p>" + esc(env.message).replace(/\n/g, "<br>") + "</p>" : "") +
+      "<p>" + btn + "</p>" +
+      '<p style="color:#55625e;font-size:13px">This link is just for you, so please don\'t forward this email. It works on a phone or a computer, and it stays open for ' + CONFIG.linkDays + " days. " +
+      "If the button doesn't work, copy this into your browser:<br>" + esc(link) + "</p>" +
+      "<p>Questions? Reply to this email or call " + CONFIG.phone + ".</p><p>" + CONFIG.company + "</p></div>",
+    text: "Hi " + who + ",\n\nHere is your " + env.doc_name + " to review and sign:\n" + link + "\n\n" + (env.message ? env.message + "\n\n" : "") +
+      "This link is just for you, so please don't forward this email.\nQuestions? Reply to this email or call " + CONFIG.phone + ".\n\n" + CONFIG.company
+  });
+}

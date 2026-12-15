@@ -1,0 +1,410 @@
+# Masterpiece paperwork engine glue (runs inside Pyodide in the browser).
+# Runs the unchanged company scripts as if from the command line and
+# returns what they printed.
+import sys, types, io, os, runpy, contextlib, json
+
+# pdfminer imports `cryptography` (a compiled library) only to open password-
+# protected PDFs. Company forms aren't encrypted, so a stand-in is enough.
+def _stub(name):
+    m = types.ModuleType(name)
+    sys.modules[name] = m
+    return m
+
+class _NoCrypto:
+    def __init__(self, *a, **k):
+        raise RuntimeError("Password-protected PDFs aren't supported.")
+    def __getattr__(self, k):
+        raise RuntimeError("Password-protected PDFs aren't supported.")
+
+for _n in ("cryptography", "cryptography.hazmat", "cryptography.hazmat.backends",
+           "cryptography.hazmat.primitives", "cryptography.hazmat.primitives.ciphers"):
+    _stub(_n)
+sys.modules["cryptography.hazmat.backends"].default_backend = lambda: None
+_c = sys.modules["cryptography.hazmat.primitives.ciphers"]
+_c.Cipher = _NoCrypto
+_c.algorithms = types.SimpleNamespace()
+_c.modes = types.SimpleNamespace()
+
+# reportlab imports Pillow at load time but only uses it for pictures. The
+# scripts only draw text, so an empty stand-in is enough.
+_pil = _stub("PIL"); _pil.__path__ = []; _pil.__version__ = "none"
+_img = _stub("PIL.Image")
+class _NoImage:
+    def __init__(self, *a, **k):
+        raise RuntimeError("Pictures aren't supported here.")
+_img.Image = _NoImage
+_img.open = _NoImage
+_pil.Image = _img
+
+SCRIPTS = "/mpc/scripts"
+
+# 2-page documents: (index of the PDF it's made from, index of the blank form, index of the output folder, kind)
+_TWO = {"build_estimate.py": (None, 0, 2, "estimate"), "build_contract.py": (0, 1, 4, "contract"),
+        "build_invoice.py": (0, 1, 2, "invoice")}
+_SUFFIX = {"estimate": " Estimate.pdf", "contract": " Sales Contract.pdf", "invoice": " Final Invoice.pdf"}
+
+def run(script, argv):
+    """Run SCRIPTS/script with argv; return JSON {code, stdout, stderr}.
+    With "--two-page" (or when the PDF it's made from has 2 pages) the document is
+    made as 2 pages: see mpc_two.py."""
+    argv = list(argv)
+    two = "--two-page" in argv
+    argv = [a for a in argv if a != "--two-page"]
+    spec = _TWO.get(script)
+    if spec is None:
+        return _run(script, argv)
+    if SCRIPTS not in sys.path:
+        sys.path.insert(0, SCRIPTS)
+    import mpc_two
+    si, ti, oi, kind = spec
+    if si is not None and argv[si].lower().endswith(".pdf") and mpc_two.is_two_page(argv[si]):
+        two = True
+    if not two:
+        return _run(script, argv)
+    real_out = argv[oi]
+    tmp = "/tmp/mpc_two"
+    import shutil
+    shutil.rmtree(tmp, ignore_errors=True); os.makedirs(tmp + "/out")
+    try:
+        if si is not None and argv[si].lower().endswith(".pdf"):
+            mpc_two.make_tall(argv[si], tmp + "/source.pdf"); argv[si] = tmp + "/source.pdf"
+        tpl = argv[ti]
+        if kind == "invoice" and "--money-received" in argv:      # the form says "Money Received" before it's stretched
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                import build_invoice as _bi
+            from pypdf import PdfWriter
+            w = PdfWriter(clone_from=tpl)
+            _bi.relabel_money_received(w, tpl)
+            with open(tmp + "/form1.pdf", "wb") as fh:
+                w.write(fh)
+            tpl = tmp + "/form1.pdf"
+        mpc_two.make_tall_template(tpl, tmp + "/form.pdf"); argv[ti] = tmp + "/form.pdf"
+    except Exception as e:
+        return json.dumps({"code": 1, "stdout": json.dumps({"error": "The 2-page version couldn't be set up: %s" % e}), "stderr": ""})
+    argv[oi] = tmp + "/out"
+    res = json.loads(_run(script, argv, qr=False))
+    if res["code"] != 0:
+        return json.dumps(res)
+    try:
+        os.makedirs(real_out, exist_ok=True)
+        made = None
+        for n in os.listdir(tmp + "/out"):
+            if n.lower().endswith(".pdf"):
+                last = n[:-len(_SUFFIX[kind])] if n.endswith(_SUFFIX[kind]) else n[:-4]
+                made = os.path.join(real_out, n)
+                mpc_two.split_tall(os.path.join(tmp + "/out", n), made, kind, last)
+                if kind == "contract":
+                    add_pay_qr(made)
+        out = res["stdout"]; i = out.find("{")
+        rep = json.loads(out[i:])
+        rep["pages"] = 2
+        if made:
+            rep["output"] = made
+        res["stdout"] = json.dumps(rep, indent=2)
+    except Exception as e:
+        import traceback
+        res = {"code": 1, "stdout": json.dumps({"error": "The 2-page version couldn't be finished: %s" % e}),
+               "stderr": traceback.format_exc()}
+    return json.dumps(res)
+
+def _run(script, argv, qr=True):
+    path = os.path.join(SCRIPTS, script)
+    out, err = io.StringIO(), io.StringIO()
+    old_argv = sys.argv
+    sys.argv = [path] + list(argv)
+    code = 0
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                runpy.run_path(path, run_name="__main__")
+            except SystemExit as e:
+                code = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
+            except Exception as e:
+                import traceback
+                traceback.print_exc()
+                code = 1
+    finally:
+        sys.argv = old_argv
+    if qr and code == 0 and script == "build_contract.py":          # every sales contract gets the payment QR code
+        try:
+            for n in os.listdir(argv[-1]):
+                if n.endswith("Sales Contract.pdf"):
+                    add_pay_qr(os.path.join(argv[-1], n))
+        except Exception as e:
+            err.write("Payment QR code couldn't be added: %s\n" % e); code = 1
+    if code == 0 and script in ("build_contract.py", "build_invoice.py"):   # Deposit / Balance Due: yellow across the amount
+        try:
+            d = argv[-1] if script == "build_contract.py" else argv[2]
+            for n in os.listdir(d):
+                if n.lower().endswith(".pdf"):
+                    highlight_amounts(os.path.join(d, n))
+        except Exception as e:
+            err.write("The yellow mark couldn't be stretched: %s\n" % e)
+    return json.dumps({"code": code, "stdout": out.getvalue(), "stderr": err.getvalue()})
+
+# ---------------------------------------------------------------------------
+# Adds the Square, Venmo and Zelle payment QR codes to the bottom of a finished Sales Contract.
+import io
+PAY_URL = "https://checkout.square.site/merchant/ML9HVHFH1H8GA/checkout/G7QNAC6PN4X6D3JNPHWDZDF2"
+VENMO_URL = "https://www.paypal.com/qrcodes/venmocs/ad306aa5-4ea1-4022-8dfd-c6f5a0bd7b6e?created=1718381611"
+ZELLE_URL = "https://enroll.zellepay.com/qr-codes?data=eyJ0b2tlbiI6IjIwODg2NjYyMTEiLCJuYW1lIjoiVE9SSSBSVVVEIiwiYWN0aW9uIjoiUGF5bWVudCJ9"
+CARLITO = "/usr/share/fonts/truetype/crosextra/Carlito-Regular.ttf"
+ZELLE_NOTE = ("Scan inside your bank's Zelle", "(not with the phone camera)")
+
+# Chrome-style dinosaur drawn in the middle of the code (20 x 22 pixels).
+DINO = ['...........########.', '..........##########', '..........##.#######', '..........##########', '..........##########', '..........##########', '..........#####.....', '..........########..', '#........#####......', '#......#######......', '##....##########....', '###..#########.#....', '##############......', '##############......', '.############.......', '..###########.......', '...#########........', '....#######.........', '.....###.##.........', '.....##...#.........', '.....#....#.........', '.....##...##........']
+
+def add_pay_qr(path, have_square=False):
+    from pypdf import PdfReader, PdfWriter
+    from reportlab.pdfgen import canvas
+    from reportlab.graphics.barcode.qr import QrCodeWidget
+    from reportlab.graphics.shapes import Drawing
+    from reportlab.graphics import renderPDF
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    w = PdfWriter(clone_from=path); pg = w.pages[-1]          # 2-page contracts: on page 2, under the amounts
+    W, H = float(pg.mediabox.width), float(pg.mediabox.height)
+    # New contracts: codes sit a little higher so the Zelle note fits on two lines under its code.
+    # Older contracts that already have the Square code keep its height, and the Zelle note goes beside it.
+    size = 62.0; y = 20.0 if have_square else 30.0
+    try: pdfmetrics.getFont("Carlito")
+    except KeyError: pdfmetrics.registerFont(TTFont("Carlito", CARLITO))
+    try: pdfmetrics.getFont("Carlito-Bold")
+    except KeyError: pdfmetrics.registerFont(TTFont("Carlito-Bold", CARLITO.replace("Regular", "Bold")))
+    buf = io.BytesIO(); c = canvas.Canvas(buf, pagesize=(W, H))
+    def code(url, cx, label, level, dino):
+        q = QrCodeWidget(url, barLevel=level); q.barBorder = 0
+        b = q.getBounds(); s = size / (b[2] - b[0])
+        d = Drawing(size, size, transform=[s, 0, 0, s, 0, 0]); d.add(q)
+        x = cx - size / 2
+        renderPDF.draw(d, c, x, y)
+        if dino:                                                  # Chrome-style dinosaur in the middle (20% of the width)
+            px = size * 0.2 / 20; dw, dh = 20 * px, 22 * px; pad = px * 2
+            dx, dy = x + (size - dw) / 2, y + (size - dh) / 2
+            c.setFillColorRGB(1, 1, 1); c.rect(dx - pad, dy - pad, dw + 2 * pad, dh + 2 * pad, stroke=0, fill=1)
+            c.setFillColorRGB(0, 0, 0)
+            for r, row in enumerate(DINO):
+                for k, ch in enumerate(row):
+                    if ch == "#":
+                        c.rect(dx + k * px, dy + (21 - r) * px, px * 1.02, px * 1.02, stroke=0, fill=1)
+        c.setFillColorRGB(0.2, 0.2, 0.2)
+        if isinstance(label, tuple):                              # Zelle: must be scanned inside the bank app
+            if have_square:
+                lx = x + size + 6; c.setFont("Carlito-Bold", 9); c.drawString(lx, y + size / 2 + 2, label[0])
+                c.setFont("Carlito", 9); c.drawString(lx, y + size / 2 - 9, label[1])
+            else:
+                c.setFont("Carlito-Bold", 9); c.drawCentredString(cx, y - 12, label[0])
+                c.setFont("Carlito", 9); c.drawCentredString(cx, y - 22, label[1])
+            return
+        c.setFont("Carlito", 9.5)
+        c.drawCentredString(cx, y - 12, label)
+    # Square stays in the middle, exactly where it was first added; Venmo on the left, Zelle on the right.
+    if not have_square:                                          # contracts from before Venmo/Zelle already have it
+        code(PAY_URL, W / 2, "Scan to pay with Square", "H", True)
+    code(VENMO_URL, W / 2 - 130, "Scan to pay with Venmo", "M", False)
+    code(ZELLE_URL, W / 2 + 130, ZELLE_NOTE, "M", False)
+    c.save()
+    pg.merge_page(PdfReader(io.BytesIO(buf.getvalue())).pages[0])
+    with open(path, "wb") as fh: w.write(fh)
+
+
+# ---------------------------------------------------------------------------
+# Read the filled-in header of an estimate or sales contract PDF, so a job can
+# be started from a PDF that was made outside the program. Uses the company
+# scripts' own helpers for finding labels and entry lines.
+_LEFT = [("name", "Name:"), ("address", "Address:"), ("city_state_zip", "City/State/Zip:"), ("phone", "Phone:")]
+_RIGHT = [("windows", "Window(s):"), ("doors", "Door(s):"), ("patio_doors", "Patio Door(s):"), ("other", "Other:")]
+
+def highlight_amounts(path):
+    """The form's yellow mark covers only the "$" of the Deposit (sales contract) and Balance Due
+    (final invoice). Stretch it across the whole amount, like a highlighter (multiply, so the
+    numbers stay black)."""
+    import pdfplumber
+    from pypdf import PdfReader, PdfWriter
+    from pypdf.generic import DictionaryObject, NameObject, DecodedStreamObject, ArrayObject
+    marks = []
+    with pdfplumber.open(path) as pdf:
+        for pi, P in enumerate(pdf.pages):
+            for r in P.rects:
+                c = r.get("non_stroking_color")
+                if not r.get("fill") or not isinstance(c, (list, tuple)) or len(c) != 3 or [round(float(v), 2) for v in c] != [1.0, 1.0, 0.0]:
+                    continue
+                if r["x1"] - r["x0"] > 20:
+                    continue
+                mid = (r["top"] + r["bottom"]) / 2
+                row = sorted((ch for ch in P.chars if ch["top"] <= mid <= ch["bottom"] and ch["x0"] >= r["x0"] - 1
+                              and ch["text"].strip()), key=lambda ch: ch["x0"])
+                end = r["x1"]
+                for ch in row:
+                    if ch["x0"] > end + 12:
+                        break
+                    end = max(end, ch["x1"])
+                if end > r["x1"] + 2:
+                    H = float(P.height)
+                    marks.append((pi, r["x0"], H - r["bottom"], end + 1.5 - r["x0"], r["bottom"] - r["top"]))
+    if not marks:
+        return
+    w = PdfWriter(clone_from=path)
+    for pi, x, y, ww, hh in marks:
+        pg = w.pages[pi]
+        res = pg.get("/Resources")
+        res = res.get_object() if res is not None else DictionaryObject()
+        gs = res.get("/ExtGState")
+        gs = gs.get_object() if gs is not None else DictionaryObject()
+        gs[NameObject("/MPCHi")] = DictionaryObject({NameObject("/Type"): NameObject("/ExtGState"), NameObject("/BM"): NameObject("/Multiply")})
+        res[NameObject("/ExtGState")] = gs
+        pg[NameObject("/Resources")] = res
+        s = DecodedStreamObject(); s.set_data(("q /MPCHi gs 1 1 0 rg %.2f %.2f %.2f %.2f re f Q\n" % (x, y, ww, hh)).encode())
+        c = pg.get("/Contents")
+        arr = ArrayObject(list(c.get_object()) if c is not None and isinstance(c.get_object(), list) else ([c] if c is not None else []))
+        arr.append(w._add_object(s))
+        pg[NameObject("/Contents")] = arr
+    with open(path, "wb") as fh:
+        w.write(fh)
+
+def read_header(path):
+    if SCRIPTS not in sys.path:
+        sys.path.insert(0, SCRIPTS)
+    import re as _re
+    import pdfplumber
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        import build_contract as bc
+        import build_invoice as bi
+    out = {"kind": "", "fields": {}, "date": "", "total": "", "customer_no": "", "order_no": "", "pages": 1}
+    try:                                       # a 2-page document is read as one tall page
+        import mpc_two
+        if mpc_two.is_two_page(path):
+            mpc_two.make_tall(path, "/tmp/mpc_header.pdf")
+            path = "/tmp/mpc_header.pdf"; out["pages"] = 2
+    except Exception:
+        pass
+    try:
+        with pdfplumber.open(path) as pdf:
+            P = pdf.pages[0]
+            ws = bc.words(P)
+            fc = bc.fill_chars(P)
+            head = " ".join(w["text"] for w in ws if w["top"] < 80 and w["x0"] > P.width * 0.55)
+            if "Sales" in head and "Contract" in head:
+                out["kind"] = "contract"
+            elif "Invoice" in head:
+                out["kind"] = "invoice"
+            elif "Estimate" in head:
+                out["kind"] = "estimate"
+            if not out["kind"]:                                  # a title drawn as a picture: tell by the labels
+                allw = " ".join(w["text"] for w in ws)
+                if "Balance Due" in allw and "Contract Amount" in allw:
+                    out["kind"] = "invoice"
+                elif "Final Due" in allw:
+                    out["kind"] = "contract"
+                elif "Expires" in allw:
+                    out["kind"] = "estimate"
+            for col in (_LEFT, _RIGHT):
+                prev = None
+                for key, lab in col:
+                    try:
+                        r = bc.field_rule(P, bc.find_label(ws, lab))
+                        top = r["top"] - 16 if prev is None else max(r["top"] - 16, prev + 1.5)
+                        out["fields"][key] = bc.text_in(fc, r["x0"] - 2, top, r["x1"] + 2, r["top"] + 1.5)
+                        prev = r["top"]
+                    except Exception:
+                        out["fields"][key] = ""
+            try:
+                r = bc.field_rule(P, bc.find_label(ws, "Date:"))
+                out["date"] = bc.text_in(fc, r["x0"] - 2, r["top"] - 20, r["x1"] + 2, r["top"] + 1.5)
+            except Exception:
+                pass
+            try:
+                lab = [w for w in ws if w["text"] in ("Total:", "Total") and w["top"] > P.height * 0.5]
+                lab = sorted(lab, key=lambda w: w["top"])[0]
+                t = bc.text_in([c for c in fc if abs(c["top"] - lab["top"]) < 7 and c["x0"] > lab["x1"]], -1, -1, 9999, 9999)
+                m = _re.search(r"[\d,]+\.\d\d", t)
+                out["total"] = m.group(0) if m else ""
+            except Exception:
+                pass
+            if out["kind"] in ("contract", "invoice"):
+                for key, lab in (("customer_no", "Customer #"), ("order_no", "Order #")):
+                    try:
+                        l = bi.find_label(ws, lab)
+                        d = bi.cell_divider(P, l, "form")
+                        ch = [c for c in fc if c["x0"] > d - 1 and c["x1"] < d + 120 and l["top"] - 4 < c["top"] < l["bottom"] + 1]
+                        out[key] = bi.text_of(ch)
+                    except Exception:
+                        pass
+            # the amounts at the bottom: a contract's Total / Deposit / Final Due, an invoice's
+            # Contract Amount / Deposit (or Money) Received / Balance Due
+            try:
+                out["amounts"] = _amounts(ws, P, out["kind"])
+                if out["kind"] == "contract" and out["amounts"].get("total"):
+                    out["total"] = out["amounts"]["total"]
+            except Exception:
+                out["amounts"] = {}
+    except Exception as e:
+        out["error"] = str(e)
+    return json.dumps(out)
+
+_MONEY = __import__("re").compile(r"-?\$?\s*[\d,]*\d\.\d\d")
+def _money_after(ws, lab_words, P, below=0.0):
+    """The first dollar amount on the same line as the label (words in order), to its right."""
+    n = len(lab_words)
+    ws = sorted(ws, key=lambda x: (round(x["top"] / 5), x["x0"]))      # reading order (some labels are drawn last)
+    for i, w in enumerate(ws):
+        if w["top"] < P.height * below:
+            continue
+        if [x["text"].rstrip(":") for x in ws[i:i + n]] != lab_words:
+            continue
+        lab = ws[i + n - 1]
+        same = sorted([x for x in ws if abs(x["top"] - lab["top"]) < 7 and x["x0"] > lab["x1"] - 1 and x["x0"] < lab["x1"] + 260], key=lambda x: x["x0"])
+        t = " ".join(x["text"] for x in same)
+        m = _MONEY.search(t)
+        if m:
+            return m.group(0).replace("$", "").replace(" ", "")
+    return ""
+
+def _amounts(ws, P, kind):
+    if kind == "contract":
+        return {"total": _money_after(ws, ["Total"], P, 0.55), "deposit": _money_after(ws, ["Deposit"], P, 0.55),
+                "final_due": _money_after(ws, ["Final", "Due"], P, 0.55)}
+    if kind == "invoice":
+        rec = _money_after(ws, ["Money", "Received"], P, 0.5)
+        return {"contract_amount": _money_after(ws, ["Contract", "Amount"], P, 0.5),
+                "received_label": "Money Received" if rec else "Deposit Received",
+                "received_amount": rec or _money_after(ws, ["Deposit", "Received"], P, 0.5),
+                "balance_due": _money_after(ws, ["Balance", "Due"], P, 0.5)}
+    return {}
+
+
+def sign_fields(path):
+    """Where the customer signs a sales contract: the "X____ Customer" line and the "Date____"
+    line under it, on the last page. PDF coordinates (from the bottom left), for e-signing."""
+    import pdfplumber, re
+    out = {"pages": 0, "fields": []}
+    try:
+        with pdfplumber.open(path) as pdf:
+            out["pages"] = len(pdf.pages)
+            pi = len(pdf.pages) - 1
+            P = pdf.pages[pi]; H = float(P.height)
+            ws = P.extract_words(keep_blank_chars=False, x_tolerance=1.5)
+            sig = None
+            for i, w in enumerate(ws):
+                if re.match(r"^X_{4,}", w["text"]):
+                    nxt = [v for v in ws if abs(v["top"] - w["top"]) < 3 and v["x0"] > w["x1"] - 1 and v["x0"] < w["x1"] + 20]
+                    if any(v["text"].startswith("Customer") for v in nxt):
+                        sig = w; break
+            if sig is None:
+                raise ValueError("no customer signature line")
+            xs = [c for c in P.chars if c["text"] == "X" and abs(c["top"] - sig["top"]) < 3 and sig["x0"] - 1 <= c["x0"] <= sig["x0"] + 2]
+            x0 = (xs[0]["x1"] if xs else sig["x0"] + 7) + 1
+            above = [c["bottom"] for c in P.chars if c["bottom"] < sig["top"] - 1 and c["x1"] > x0 and c["x0"] < sig["x1"] and c["text"].strip()]
+            room = (sig["bottom"] - 2.0) - (max(above) if above else sig["top"] - 40)       # free space above the line
+            out["fields"].append({"type": "signature", "page": pi, "x0": round(x0, 2), "x1": round(sig["x1"], 2),
+                                  "y": round(H - sig["bottom"] + 2.0, 2), "top": round(H - sig["top"], 2), "room": round(room, 2)})
+            dt = [w for w in ws if w["text"].startswith("Date_") and 0 < w["top"] - sig["top"] < 40]
+            if dt:
+                d = dt[0]
+                us = [c for c in P.chars if c["text"] == "_" and abs(c["top"] - d["top"]) < 3 and d["x0"] <= c["x0"] <= d["x1"]]
+                dx0 = min(c["x0"] for c in us) if us else d["x0"] + 25
+                out["fields"].append({"type": "date", "page": pi, "x0": round(dx0 + 2, 2), "x1": round(d["x1"], 2),
+                                      "y": round(H - d["bottom"] + 2.0, 2), "top": round(H - d["top"], 2)})
+    except Exception as e:
+        out["error"] = str(e)
+    return json.dumps(out)
