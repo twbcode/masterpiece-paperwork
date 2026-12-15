@@ -223,7 +223,7 @@ function openEnvelope(env, req) {
 }
 function consent(env, req) {
   if (env.status !== "viewed" && env.status !== "sent") return { ok: false, error: "This contract can't be signed now (" + env.status + ")." };
-  event(env, "consent", req, { disclosure_version: CONFIG.disclosureVersion, can_open: !!req.can_open }); save(env);
+  event(env, "consent", req, { disclosure_version: CONFIG.disclosureVersion }); save(env);
   return { ok: true };
 }
 function acknowledge(env, req) {
@@ -243,6 +243,7 @@ function sign(env, req) {
     if (env.homeowner_disclosure && !env.events.some(function (e) { return e.type === "disclosure_ack"; })) return { ok: false, error: "Please acknowledge the homeowner disclosure first." };
     var name = String(req.name || "").trim().replace(/\s+/g, " ");
     if (name.length < 2) return { ok: false, error: "Please type your full name." };
+    if (!req.can_open) return { ok: false, error: "Please confirm that you could open and read the contract." };
     if (!req.agree) return { ok: false, error: "Please confirm that you're signing this contract." };
     var png = P.b64dec(String(req.signature || "").replace(/^data:image\/png;base64,/, ""));
     if (png.length < 100 || png[1] !== 0x50 || png[2] !== 0x4e || png[3] !== 0x47) return { ok: false, error: "Please add your signature." };
@@ -250,7 +251,7 @@ function sign(env, req) {
     if (P.sha256(orig) !== env.original_sha256) return { ok: false, error: "This contract was changed after it was sent. Ask " + CONFIG.company + " to send it again." };
     P.writeFile(env.id, "signature.png", png, "image/png");
     env.status = "signed";
-    event(env, "signed", req, { name: name.slice(0, 120), method: req.method === "type" ? "typed" : "drawn", email: env.customer_email, signature_sha256: P.sha256(png) });
+    event(env, "signed", req, { name: name.slice(0, 120), method: req.method === "type" ? "typed" : "drawn", could_open_contract: true, email: env.customer_email, signature_sha256: P.sha256(png) });
     save(env);
   } finally { lock.releaseLock(); }
   // the signed PDF is put together now (and, if that's cut short, by finishPending within 5 minutes)
@@ -387,7 +388,7 @@ async function buildSignedPdf(PDFLib, origBytes, sigPng, env, f) {
   wrap("The signer could not change the contract. Its pages above are the pages that were sent, with only the signature and date added.", L, 8.5, W - 2 * L);
   y -= 8;
   text("Electronic signature consent", L, y, 12, bold); y -= 15;
-  wrap("Before signing, the signer agreed to use electronic records and signatures (disclosure version " + env.disclosure_version + "), confirmed they could open and read the contract, " +
+  wrap("Before signing, the signer agreed to use electronic records and signatures (disclosure version " + env.disclosure_version + "), after the contract was shown to them confirmed they could open and read it, " +
     "and confirmed that their electronic signature is the legal equivalent of their handwritten signature (U.S. ESIGN Act, 15 U.S.C. 7001, and the Idaho Uniform Electronic Transactions Act). " +
     "A signed copy was emailed to the signer and to " + CONFIG.company + ".", L, 8.5, W - 2 * L);
   doc.setTitle(env.doc_name + " (Signed)"); doc.setProducer(CONFIG.company + " e-signatures"); doc.setModificationDate(new Date(signed.at));
