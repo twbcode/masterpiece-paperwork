@@ -92,7 +92,7 @@ p { margin: 0; }
 .section-title { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
 .field { display: grid; gap: 6px; min-width: 0; }
 .field label { font-weight: 600; font-size: 14px; }
-input[type="text"], input[type="search"], textarea {
+input[type="text"], input[type="search"], input[type="email"], input[type="url"], input[type="password"], textarea {
   font: inherit; font-size: 16px; color: var(--ink); background: var(--surface); border: 1px solid var(--line-strong);
   border-radius: 10px; padding: 10px 12px; width: 100%; min-width: 0; font-variant-numeric: tabular-nums; transition: border-color .15s, box-shadow .15s;
 }
@@ -323,8 +323,12 @@ dialog .row { justify-content: flex-end; margin-top: 6px; }
 (() => {
 "use strict";
 /* ================================================================ basics */
-const APP_VERSION = "1.4.0";
-const ROOT_NAME = "Masterpiece Paperwork TEST";
+const APP_VERSION = "1.5.0";
+/* The same program as a practice page (the masterpiece-sign site, /practice/): one made-up customer, open on the sales
+   contract. It only knows the practice key from its link, and keeps its files apart from everything else. */
+const PRACTICE = /\/practice\/(index\.html)?$/.test(location.pathname);
+const PRACTICE_AT = "https://sign.masterpiececonstructionexperts.com/practice/";
+const ROOT_NAME = PRACTICE ? "Masterpiece practice" : "Masterpiece Paperwork TEST";
 const JOB_FILE = "job details.json";
 const OLDER = "Older versions";
 const FORMS_DIR = "Blank forms";
@@ -401,6 +405,8 @@ self.onmessage = async (e) => {
       self.postMessage({ type: "result", id: m.id, header: JSON.parse(eng.read_header("/mpc/job/" + m.name)) });
     } else if (m.cmd === "fields") {
       self.postMessage({ type: "result", id: m.id, fields: JSON.parse(eng.sign_fields("/mpc/job/" + m.name)) });
+    } else if (m.cmd === "paper") {
+      self.postMessage({ type: "result", id: m.id, fields: JSON.parse(eng.form_fields("/mpc/job/" + m.name)) });
     }
   } catch (err) {
     self.postMessage({ type: "result", id: m.id, res: { code: 1, stdout: "", stderr: String((err && err.message) || err) }, outs: {}, header: { error: String((err && err.message) || err) } });
@@ -455,6 +461,7 @@ function postNow(msg, files) {
 }
 async function runScript(script, args, files) { await whenReady(); return post({ cmd: "run", script, args }, files); }
 async function signFields(bytes) { await whenReady(); const r = await post({ cmd: "fields", name: "in.pdf" }, { "in.pdf": bytes }); return r.fields || {}; }
+async function paperFields(bytes) { await whenReady(); const r = await post({ cmd: "paper", name: "in.pdf" }, { "in.pdf": bytes }); return r.fields || {}; }
 async function readHeader(bytes) { await whenReady(); const r = await post({ cmd: "header", name: "in.pdf" }, { "in.pdf": bytes }); return r.header || {}; }
 function parseReport(res) { const s = res.stdout || ""; const i = s.indexOf("{"); if (i >= 0) { try { return JSON.parse(s.slice(i)); } catch (_) {} } return null; }
 function finish(r) {
@@ -743,6 +750,26 @@ async function makeInvoice(job, o) {
    the contract goes to the customer from that address, they sign on a web page, and the signed copy
    (with a signature certificate page) comes back here and is saved in the job's folder. */
 const esignOn = () => !!(SHARED.esign_url && SHARED.esign_key);
+/* The company's own papers that go with every contract. They're kept in the paperwork folder next to the blank
+   forms (never on the website), and the lines to fill in are found by themselves. choice: the customer says yes or no. */
+const PAPERS = {
+  procedure: { title: "Procedure Sheet", file: "Procedure Sheet.pdf", must: /Procedure\s*Sheet/i, hint: "Read, initialed and signed by the customer." },
+  photos: { title: "Picture and Video Consent Form", file: "Picture and Video Consent Form.pdf", must: /(Picture|Photo|Video)[\s\S]*Consent/i, choice: true, hint: "The customer says yes or no. A no doesn't stop the contract." },
+};
+async function paperFile(k) { try { return await readBytes(await Store.root.getDirectoryHandle(FORMS_DIR), PAPERS[k].file); } catch (_) { return null; } }
+async function savePaper(k, f) {
+  const info = PAPERS[k]; if (!isPdf(f)) throw new Error("That isn't a PDF.");
+  let bytes; try { bytes = new Uint8Array(await f.arrayBuffer()); } catch (e) { throw new Error("That file couldn't be opened. Save a copy to the Desktop first, then add it from there."); }
+  if (bytes.length > 4e6) throw new Error("That file is over 4 MB. Save a smaller copy of it first.");
+  const t = await pdfText(bytes); if (t !== null && !info.must.test(t)) throw new Error("That doesn't look like the " + info.title + ". Nothing was changed.");
+  const r = await paperFields(bytes), n = (x) => (r.fields || []).filter(q => q.type === x).length;
+  if (!n("signature")) throw new Error("The line for the customer's signature couldn't be found on that page. Nothing was changed.");
+  await writeBytes(await Store.root.getDirectoryHandle(FORMS_DIR, { create: true }), info.file, bytes);
+  return [n("initial") ? n("initial") + (n("initial") === 1 ? " place for initials" : " places for initials") : "", "the signature", n("name") ? "the printed name" : "", n("date") ? "the date" : ""].filter(Boolean).join(", ");
+}
+const b64of = (bytes) => { let s = ""; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(s); };
+/* "Photos and video: yes" on the job, so nobody posts a home without permission */
+const photoAnswer = (es) => { const q = ((es && es.papers) || []).find(x => x.choice && x.answer); return q ? (q.answer === "yes" ? "Pictures and video: yes, they gave permission." : "Pictures and video: NO. Please don't post this home.") : ""; };
 async function esignCall(action, extra) {
   const url = SHARED.esign_url;
   let r;
@@ -765,10 +792,12 @@ async function contractChanging(job) {
 async function esignSend(job) {
   await sharedSettings();
   if (!esignOn() || !SHARED.esign_disclosure_signer) { const go2 = await ask({ title: "E-signatures aren't set up", text: "Add the signing service link, the key and who signs the homeowner disclosure in Settings first.", buttons: [{ label: "Not now", value: false }, { label: "Open Settings", value: true, kind: "btn-primary" }] }); if (go2) go("settings"); return; }
+  const have = {}; for (const k of Object.keys(PAPERS)) have[k] = await paperFile(k);
   const v = await new Promise((resolve) => {
     $("#dlg-body").innerHTML = '<h3>Send for signature</h3><p class="muted">' + esc(job.name) + ' gets an email from ' + esc(SHARED.esign_account || "the company email") + ' with a private link to read and sign the sales contract.</p>' +
-      '<div class="field"><label for="es-email">Customer\'s email</label><input type="email" id="es-email" autocomplete="off" spellcheck="false" value="' + esc(job.email || "") + '"></div>' +
+      '<div class="field"><label for="es-email">Customer\'s email</label><input type="email" id="es-email" autocomplete="off" spellcheck="false" value="' + esc(job.email || "") + '">' + (PRACTICE ? '<span class="hint">Practice: type another email address you have, not a customer\'s.</span>' : "") + '</div>' +
       '<div class="field"><label for="es-msg">Message (optional)</label><textarea id="es-msg" rows="3" placeholder="Thank you for choosing Masterpiece!"></textarea></div>' +
+      '<div class="field"><b>Goes with it</b>' + Object.keys(PAPERS).map(k => '<label class="check"><input type="checkbox" data-paper="' + k + '"' + (have[k] ? " checked" : " disabled") + '><span>' + esc(PAPERS[k].title) + '<br><span class="hint">' + (have[k] ? esc(PAPERS[k].hint) : "Not added yet. Add it in Settings, under E-signatures.") + '</span></span></label>').join("") + '</div>' +
       '<div id="es-err"></div><div class="row"><button type="button" class="btn btn-secondary" id="es-no">Cancel</button><button type="button" class="btn btn-primary" id="es-go">Send</button></div>';
     const done = (x) => { dlg.removeEventListener("cancel", onCancel); if (dlg.open) dlg.close(); resolve(x); };
     const onCancel = (e) => { e.preventDefault(); done(null); };
@@ -777,24 +806,52 @@ async function esignSend(job) {
     $("#es-go").onclick = () => {
       const email = $("#es-email").value.trim();
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { $("#es-err").innerHTML = '<div class="note bad">Type the customer\'s email address.</div>'; return; }
-      done({ email, message: $("#es-msg").value.trim() });
+      done({ email, message: $("#es-msg").value.trim(), papers: Array.from(document.querySelectorAll("[data-paper]:checked")).map(x => x.dataset.paper) });
     };
     if (!dlg.open) dlg.showModal(); $("#es-email").focus();
   });
   if (!v) return;
   try {
     busy("Sending the contract…");
+    if (PRACTICE) {       // the signing service has the practice contract and papers already
+      const r = await esignCall("create", { email: v.email, message: v.message, papers: v.papers.map(k => PAPERS[k].title) });
+      job.email = v.email; job.contract.esign = { id: r.id, status: "sent", email: v.email, sent_at: nowIso(), file: job.contract.file, with: v.papers.map(k => PAPERS[k].title) };
+      await saveJob(job); unbusy(); return openJob(job.id, "contract");
+    }
     const bytes = await readBytes(await dirAt(job.folder), job.contract.file);
     if (!bytes) throw new Error("The sales contract PDF is missing from the job's folder.");
     const f = await signFields(bytes);
     if (!f.fields || !f.fields.some(x => x.type === "signature")) throw new Error("The customer signature line (X____ Customer) couldn't be found on this contract.");
-    let b64 = ""; for (let i = 0; i < bytes.length; i += 0x8000) b64 += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-    const r = await esignCall("create", { pdf: btoa(b64), fields: f.fields, pages: f.pages, email: v.email, message: v.message, customer_name: job.name,
+    const papers = [];
+    if (v.papers.length) {
+      const p = await esignCall("ping"); if (!(p.version >= 2)) throw new Error("The signing service is an older version that can't send the Procedure Sheet or the consent form yet. Nothing was sent. Update the signing service first, or untick them.");
+      for (const k of v.papers) { const q = await paperFields(have[k]); if (!(q.fields || []).some(x => x.type === "signature")) throw new Error("The signature line on the " + PAPERS[k].title + " couldn't be found. Add it again in Settings."); papers.push({ title: PAPERS[k].title, choice: !!PAPERS[k].choice, pdf: b64of(have[k]), fields: q.fields, text: q.text, pages: q.pages }); }
+    }
+    const r = await esignCall("create", { pdf: b64of(bytes), papers, fields: f.fields, pages: f.pages, email: v.email, message: v.message, customer_name: job.name,
       homeowner_disclosure: true, contractor_signer: SHARED.esign_disclosure_signer || "", doc_name: job.contract.file.replace(/\.pdf$/i, ""), job: job.folder.join("/") });
     job.email = v.email;
-    job.contract.esign = { id: r.id, status: "sent", email: v.email, sent_at: nowIso(), file: job.contract.file };
+    job.contract.esign = { id: r.id, status: "sent", email: v.email, sent_at: nowIso(), file: job.contract.file, with: papers.map(q => q.title) };
     await saveJob(job); unbusy();
     openJob(job.id, "contract");
+  } catch (e) { unbusy(); showError(e); }
+}
+/* A practice link from one contract: whoever opens it can send that contract to an address they type, sign it, and see the
+   signed copy come back, without a customer and without this program. The contract and papers wait at the signing service. */
+async function makePractice(job) {
+  await sharedSettings();
+  const go1 = await ask({ title: "Make a practice link", html: '<p>Anybody with the link sees <b>this contract, for ' + esc(job.name) + '</b>, and can send it to an email address they type, to try the signing. Use a contract with a made-up customer, never a real one.</p><p class="muted">It goes with the Procedure Sheet and the consent form from Settings. A new link replaces the last one.</p>',
+    buttons: [{ label: "Not now", value: false }, { label: "It\'s made up. Make the link", value: true, kind: "btn-primary" }] }); if (!go1) return;
+  try {
+    busy("Making the practice link…");
+    const p = await esignCall("ping"); if (!(p.version >= 2)) throw new Error("The signing service is an older version. Update it first, then make the link.");
+    const bytes = await readBytes(await dirAt(job.folder), job.contract.file); if (!bytes) throw new Error("The sales contract PDF is missing from the job's folder.");
+    const f = await signFields(bytes); if (!f.fields || !f.fields.some(x => x.type === "signature")) throw new Error("The customer signature line couldn't be found on this contract.");
+    const papers = []; for (const k of Object.keys(PAPERS)) { const b = await paperFile(k); if (!b) throw new Error("Add the " + PAPERS[k].title + " in Settings first, under E-signatures."); const q = await paperFields(b); papers.push({ kind: k, title: PAPERS[k].title, choice: !!PAPERS[k].choice, pdf: b64of(b), fields: q.fields, text: q.text, pages: q.pages }); }
+    const c = job.contract, r = await esignCall("practice_save", { kit: { job: { name: job.name, address: job.address, city: job.city, phone: job.phone }, signer: SHARED.esign_disclosure_signer || "", contract: { file: c.file, made: c.made, customer_no: c.customer_no, order_no: c.order_no, total: c.total, deposit: c.deposit, final_due: c.final_due, pages: f.pages, fields: f.fields, pdf: b64of(bytes) }, papers } });
+    unbusy();
+    const at = (/\/s\/([\w-]+)\/exec$/.exec(SHARED.esign_url) || [0, SHARED.esign_url])[1], link = (/^http:/.test(at) ? new URL("practice/", document.baseURI).href : PRACTICE_AT) + "#s=" + encodeURIComponent(at) + "&k=" + r.key;
+    const v = await ask({ title: "The practice link is ready", html: '<p>Send this to whoever is trying it out. Nothing has to be set up.</p><div class="field"><input type="text" readonly id="pr-link" value="' + esc(link) + '"></div>', buttons: [{ label: "Close", value: false }, { label: "Copy the link", value: true, kind: "btn-primary" }] });
+    if (v) { try { await navigator.clipboard.writeText(link); await ask({ title: "Copied", text: "Paste it into a text or an email.", buttons: [{ label: "OK", value: true, kind: "btn-primary" }] }); } catch (_) { window.prompt("Copy this link:", link); } }
   } catch (e) { unbusy(); showError(e); }
 }
 /* email the final invoice to the customer from the company account (same Google service as e-signatures) */
@@ -853,7 +910,7 @@ async function esignRefreshNow(jobs) {
         const s = atob(p.pdf), b = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i);
         const name = signedFileName(job.contract);
         await writeBytes(await dirAt(job.folder), name, b);
-        Object.assign(es, { status: "completed", signed_at: it.signed_at, signer: it.signer, signed_file: name });
+        Object.assign(es, { status: "completed", signed_at: it.signed_at, signer: it.signer, signed_file: name, papers: it.papers || [] });
         await saveJob(job); changed = true;
       } else if (it.status !== es.status && it.status !== "missing") {
         Object.assign(es, { status: it.status, viewed_at: it.viewed_at || es.viewed_at, declined_reason: it.declined_reason || "" });
@@ -868,11 +925,12 @@ async function esignPanel(job, slot) {
   await sharedSettings();
   if (!esignOn() && !es) { slot.innerHTML = '<p class="hint">To send contracts for e-signature, set it up in <button class="btn btn-text" type="button" id="es-set" style="padding:0">Settings</button>.</p>'; $("#es-set").onclick = () => go("settings"); return; }
   if (!es || es.status === "voided") {
-    slot.innerHTML = '<button class="btn btn-secondary btn-block" type="button" id="es-send" data-needs-engine>Send for signature</button>';
+    slot.innerHTML = '<button class="btn ' + (PRACTICE ? "btn-primary btn-lg" : "btn-secondary") + ' btn-block" type="button" id="es-send" data-needs-engine>Send for signature</button>';
     $("#es-send").onclick = () => esignSend(job); refreshReadyBits(); return;
   }
   if (es.status === "completed") {
-    slot.innerHTML = '<div class="note ok"><b>Signed by ' + esc(es.signer || job.name) + '</b><span>' + esc(niceDateTime(es.signed_at)) + '. The signed copy is in the job\'s folder.</span></div>' +
+    slot.innerHTML = '<div class="note ok"><b>Signed by ' + esc(es.signer || job.name) + '</b><span>' + esc(niceDateTime(es.signed_at)) + '. The signed copy is in the job\'s folder' + ((es.with || []).length ? ", with the " + esc(es.with.join(" and the ")) : "") + '.</span></div>' +
+      (photoAnswer(es) ? '<div class="note ' + (/NO/.test(photoAnswer(es)) ? "warn" : "ok") + '"><span>' + esc(photoAnswer(es)) + '</span></div>' : "") +
       '<div class="row"><button class="btn btn-secondary" type="button" id="es-dl">Download signed copy</button><button class="btn btn-secondary" type="button" id="es-show">Show signed copy</button></div>';
     const get = async () => readBytes(await dirAt(job.folder), es.signed_file);
     $("#es-dl").onclick = async () => { const b = await get(); if (b) offerFile(es.signed_file, b); else showError(new Error("The signed copy is missing from the job's folder.")); };
@@ -2188,7 +2246,7 @@ async function viewJob() {
         (canEdit ? '<button class="btn btn-secondary" type="button" id="edit">Make changes</button>' : "") + '</div>' +
       (note ? '<p class="hint">' + esc(note) + '</p>' : "") +
       (tab === "invoice" && d.emailed && d.emailed.length ? '<p class="hint" id="ei-sent">' + d.emailed.filter(m => m.file === d.file).map(m => "Emailed to " + esc(m.to) + ", " + esc(niceDateTime(m.at))).join("<br>") + '</p>' : "") +
-      (tab === "contract" && bytes ? '<div id="es-slot"></div><div id="qr-slot"></div>' : "") +
+      (tab === "contract" && bytes ? '<div id="es-slot"></div><div id="pr-slot"></div><div id="qr-slot"></div>' : "") +
       (bytes ? "" : '<div class="note bad">The PDF is missing from the job\'s folder.</div>') +
       (older.length ? '<details class="older"><summary>Earlier versions (' + older.length + ')</summary><ul>' + older.map((n, i) => '<li><span>' + esc(n) + '</span><button class="btn btn-text" type="button" data-old="' + i + '">Open</button></li>').join("") + '</ul></details>' : "") +
     '</div>' +
@@ -2200,6 +2258,8 @@ async function viewJob() {
   if (tab === "contract" && d.esign && d.esign.status === "completed" && d.esign.signed_file) shown = (await readBytes(await dirAt(job.folder), d.esign.signed_file)) || bytes;
   if (shown) renderPdf(shown, $("#prev"));
   if (tab === "contract" && bytes && $("#es-slot")) esignPanel(job, $("#es-slot"));
+  if (PRACTICE) return practiceLook(job);
+  if (tab === "contract" && bytes) sharedSettings().then(() => { const sl = $("#pr-slot"); if (!sl || !esignOn()) return; sl.innerHTML = '<button class="btn btn-text" type="button" id="pr-make" data-needs-engine>Make a practice link from this contract</button>'; $("#pr-make").onclick = () => makePractice(job); refreshReadyBits(); });
   if (tab === "contract" && bytes) pdfText(bytes).then(t => {
     const slot = $("#qr-slot");
     if (!slot || t === null || /Scan to pay with Zelle|bank.s Zelle/.test(t)) return;
@@ -2217,6 +2277,51 @@ async function viewJob() {
     const ob = await readBytes(await (await dirAt(job.folder)).getDirectoryHandle(OLDER), n);
     if (ob) openPdf(ob, n);
   }));
+}
+/* ================================================================ the practice page */
+/* a folder that lives in this browser's own storage, so it works in every browser */
+class MiniDir {
+  constructor(name, map, save) { Object.assign(this, { kind: "directory", name, map, save }); }
+  async getDirectoryHandle(n, o) { let x = this.map[n]; if (!x || !x.d) { if (!(o && o.create)) throw new DOMException(n, "NotFoundError"); x = this.map[n] = { d: {} }; } return new MiniDir(n, x.d, this.save); }
+  async getFileHandle(n, o) {
+    let x = this.map[n]; if (!x || x.d) { if (!(o && o.create)) throw new DOMException(n, "NotFoundError"); x = this.map[n] = { b: new Uint8Array(0), t: Date.now() }; } const save = this.save;
+    return { kind: "file", name: n, getFile: async () => new File([x.b], n, { lastModified: x.t }), createWritable: async () => { const parts = []; return { write: async (v) => { parts.push(v); }, close: async () => { x.b = new Uint8Array(await new Blob(parts).arrayBuffer()); x.t = Date.now(); await save(); } }; } };
+  }
+  async removeEntry(n) { delete this.map[n]; await this.save(); }
+  async *entries() { for (const n of Object.keys(this.map)) yield [n, this.map[n].d ? new MiniDir(n, this.map[n].d, this.save) : await this.getFileHandle(n)]; }
+}
+async function startPractice() {
+  document.title = "Practice · Masterpiece Paperwork"; const bd = Array.from($("#go-home").querySelectorAll("span")).find(x => x.textContent.trim() === "TEST"); if (bd) bd.textContent = "PRACTICE";
+  $("#go-home").disabled = true; $("#engine").hidden = true; engine.ready = true;
+  view.innerHTML = '<div class="narrow"><div class="busy" style="justify-content:center"><span class="spin"></span>Opening…</div></div>';
+  const say = (t) => { view.innerHTML = '<div class="narrow"><div class="card"><h2>Practice</h2><p>' + esc(t) + '</p></div></div>'; };
+  const q = new URLSearchParams((location.hash || "").replace(/^#/, "")); let at = q.get("s"), key = q.get("k"); const was = JSON.parse(lsGet("mpc-practice") || "null");
+  if (!at || !key) { if (!was) return say("Open the practice link you were sent. This page needs all of it."); at = was.at; key = was.key; }
+  const url = /^[\w-]{10,}$/.test(at) ? "https://script.google.com/macros/s/" + at + "/exec" : /^http:\/\/127\.0\.0\.1:\d+\/exec$/.test(at) ? at : ""; if (!url) return say("That practice link isn't complete. Ask for it again.");
+  let tree = {}; const save = () => idbSet("practice", { key, tree }).catch(() => {});
+  try { const had = await idbGet("practice"); if (had && had.key === key) tree = had.tree; } catch (_) {}
+  Store.root = new MiniDir(ROOT_NAME, tree, save); Store.mode = "browser"; SHARED = { esign_url: url, esign_key: key };
+  try {
+    await loadJobs();
+    if (!JOBS.length) {
+      const k = await esignCall("practice_kit"), unb = (t) => { const b = atob(t), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; };
+      const forms = await Store.root.getDirectoryHandle(FORMS_DIR, { create: true }); for (const x of k.kit.papers) if (PAPERS[x.kind]) await writeBytes(forms, PAPERS[x.kind].file, unb(x.pdf));
+      await saveShared({ esign_url: url, esign_key: key, esign_account: k.account || "", esign_disclosure_signer: k.kit.signer || "Masterpiece" });
+      const job = await createJob(k.kit.job.name), c = k.kit.contract; Object.assign(job, { address: k.kit.job.address || "", city: k.kit.job.city || "", phone: k.kit.job.phone || "" });
+      await writeBytes(await dirAt(job.folder), c.file, unb(c.pdf)); const { pdf, fields, pages, ...facts } = c; void pdf; void fields; void pages; job.contract = Object.assign({ details: null, source: "pdf" }, facts); await saveJob(job);
+    }
+    lsSet("mpc-practice", JSON.stringify({ at, key })); try { history.replaceState(null, "", location.pathname); } catch (_) {}
+  } catch (e) { console.error(e); return say(/key isn't right/.test(e.message) ? "This practice link doesn't work anymore. Ask for a new one." : e.message); }
+  const tick = () => esignRefresh().then(ch => { if (ch && current.name === "job") render(); }); window.__esignTimer = setInterval(tick, 20 * 1000);       // somebody is waiting for it here
+  go("job", { id: JOBS[0].id, tab: "contract" });
+}
+function practiceLook(job) {
+  ["#back", "#primary", "#del-job"].forEach(x => { const e = $(x); if (e) e.remove(); }); $("#go-settings").hidden = true; $("#foot").textContent = "Practice. Nothing here goes into the paperwork program.";
+  $$(".card.panel > .hint").forEach(x => { if (/added as a pdf/i.test(x.textContent)) x.remove(); }); $$(".steps button, .stepsbar button, [data-step]").forEach(b => { b.disabled = true; });
+  const t = document.createElement("div"); t.className = "note warn"; t.style.marginBottom = "18px";
+  t.innerHTML = '<b>This is practice</b><span>' + esc(job.name) + ' isn\'t a real customer, and nothing here touches your paperwork program or your jobs. Press <b>Send for signature</b> and type another email address you have. Then open that email and sign it the way a customer would. The signed copy shows up here by itself.</span><div><button class="btn btn-text" type="button" id="pr-again" style="padding:0">Start over</button></div>';
+  view.prepend(t);
+  $("#pr-again").onclick = async () => { if (!(await ask({ title: "Start over?", text: "The practice contract goes back to how it was, so you can send it again.", buttons: [{ label: "Not now", value: false }, { label: "Start over", value: true, kind: "btn-primary" }] }))) return; const es = job.contract.esign; if (esignWaiting(es)) { try { await esignCall("void", { id: es.id, reason: "Practice started over" }); } catch (_) {} } delete job.contract.esign; delete job.contract.esign_history; await saveJob(job); openJob(job.id, "contract"); };
 }
 const PLACEHOLDER = (t) => '<div class="placeholder"><div><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M6 2h9l5 5v15H6z"/><path d="M14 2v6h6"/></svg><p class="small" style="margin-top:8px">' + esc(t) + '</p></div></div>';
 async function drawMakeContract(job, work) {
@@ -2308,6 +2413,12 @@ async function viewSettings() {
     rows.push('<div class="form-row"><div><b>' + esc(FORM_INFO[k].title) + '</b><p class="hint">' + (info ? "Added " + esc(niceDate(new Date(info.lastModified).toISOString())) : "Not added yet") + '</p></div>' +
       '<div class="row"><button class="btn btn-secondary" type="button" data-rep="' + k + '">' + (info ? "Replace" : "Add") + '</button></div></div>');
   }
+  const papers = [];
+  for (const k of Object.keys(PAPERS)) {
+    let info = null; try { info = await fileInfo(await Store.root.getDirectoryHandle(FORMS_DIR), PAPERS[k].file); } catch (_) {}
+    papers.push('<div class="form-row"><div><b>' + esc(PAPERS[k].title) + '</b><p class="hint">' + (info ? "Added " + esc(niceDate(new Date(info.lastModified).toISOString())) + ". " : "Not added yet. ") + esc(PAPERS[k].hint) + '</p></div>' +
+      '<div class="row"><button class="btn btn-secondary" type="button" data-pap="' + k + '">' + (info ? "Replace" : "Add") + '</button></div></div>');
+  }
   view.innerHTML = backBtn("All jobs") + '<h2>Settings</h2>' +
     '<div class="card"><div class="card-head"><h3>Where files are saved</h3>' +
     (Store.mode === "folder" ? '<p class="muted">In the <b>' + esc(Store.root.name) + '</b> folder. Each job has its own folder inside it, by year and month.</p>' : '<p class="muted">In this browser only (preview). Use Chrome or Edge on a computer to save to a real folder.</p>') + '</div>' +
@@ -2323,7 +2434,8 @@ async function viewSettings() {
       '<div class="field"><label for="es-key">Signing key</label><input type="password" id="es-key" autocomplete="off" spellcheck="false" value="' + esc(SHARED.esign_key || "") + '"></div>' +
       '<div class="field"><label for="es-who">Who signs the Idaho homeowner disclosure for Masterpiece</label><input type="text" id="es-who" autocomplete="off" placeholder="Full name, for example the owner" value="' + esc(SHARED.esign_disclosure_signer || "") + '">' +
         '<span class="hint">Idaho Code § 45-525: before a contract over $2,000 for work on a home, the customer gets a disclosure signed by the contractor and acknowledges it. It\'s added to every contract sent for signature.</span></div>' +
-      '<div class="row"><button class="btn btn-secondary" type="button" id="es-save">Save and test</button>' + (SHARED.esign_url ? '<button class="btn btn-text btn-danger" type="button" id="es-off">Turn off</button>' : "") + '</div><div id="es-msg" aria-live="polite"></div></div>' +
+      '<div class="row"><button class="btn btn-secondary" type="button" id="es-save">Save and test</button>' + (SHARED.esign_url ? '<button class="btn btn-text btn-danger" type="button" id="es-off">Turn off</button>' : "") + '</div><div id="es-msg" aria-live="polite"></div>' +
+      '<div class="field"><b>Papers that go with every contract</b><span class="hint">Add each one once, as a PDF with nothing filled in. The customer gets them together with the contract and signs once.</span></div><div class="settings-list">' + papers.join("") + '</div><div id="pap-msg" aria-live="polite"></div></div>' +
     '<div class="card"><div class="card-head"><h3>Handwriting reader</h3>' +
     (inArtifact ? '<p class="muted">In this preview, Read the handwriting uses your own Claude account. In the installed program it uses the reader key added here.</p></div>'
       : '<p class="muted">Lets <b>Read the handwriting</b> fill in a new estimate from the photo. Every computer that uses this paperwork folder gets the key automatically.</p></div>' +
@@ -2331,6 +2443,11 @@ async function viewSettings() {
           : '<div class="key-row"><input type="password" id="key-in" autocomplete="off" spellcheck="false" placeholder="Paste the key (starts with sk-ant-)" aria-label="Reader key"><button class="btn btn-primary" type="button" id="key-save">Save</button></div>') +
         '<div id="key-msg" aria-live="polite"></div>') + '</div>';
   $("#back").addEventListener("click", () => go("home"));
+  document.querySelectorAll("[data-pap]").forEach(b => b.addEventListener("click", async () => {
+    const k = b.dataset.pap, f = await pickFile("application/pdf,.pdf"); if (!f) return;
+    try { busy("Adding the " + PAPERS[k].title + "…"); const found = await savePaper(k, f); unbusy(); await viewSettings(); $("#pap-msg").innerHTML = '<div class="note ok">Added. Found on it: ' + esc(found) + '.</div>'; }
+    catch (e) { unbusy(); $("#pap-msg").innerHTML = '<div class="note bad">' + esc(e.message) + '</div>'; }
+  }));
   $("#es-save").addEventListener("click", async () => {
     const url = $("#es-url").value.trim(), key = $("#es-key").value.trim(), who = $("#es-who").value.trim().replace(/\s+/g, " ");
     if (who.length < 3) { $("#es-msg").innerHTML = '<div class="note bad">Type the name of the person who signs the homeowner disclosure for Masterpiece.</div>'; return; }
@@ -2397,6 +2514,7 @@ async function viewSettings() {
 
 /* ================================================================ start */
 (async () => {
+  if (PRACTICE) return startPractice();
   startEngine();
   /* Setup link: ...#key=sk-ant-... saves the reader key on this computer, then the key is wiped from the address bar.
      (The part after # never leaves the computer, so the key isn't sent to the website.) */

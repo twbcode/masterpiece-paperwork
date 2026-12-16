@@ -408,3 +408,77 @@ def sign_fields(path):
     except Exception as e:
         out["error"] = str(e)
     return json.dumps(out)
+
+def form_fields(path):
+    """Where a customer fills in one of the company's own papers (the Procedure Sheet, the Picture and Video
+    Consent Form): "____ Initial", "Signature: ____", "Printed Name: ____", "Date: ____", and a drawn line with
+    "Customer Signature" or "Date" under it. Each initial also carries the words it belongs to, so a customer
+    can read them on a phone. PDF coordinates (from the bottom left), like sign_fields."""
+    import pdfplumber, re
+    out = {"pages": 0, "fields": [], "text": []}
+    try:
+        with pdfplumber.open(path) as pdf:
+            out["pages"] = len(pdf.pages)
+            for pi, P in enumerate(pdf.pages):
+                H = float(P.height)
+                ws = P.extract_words(keep_blank_chars=False, x_tolerance=1.5)
+                # the lines to write on: runs of underscores, and thin drawn lines
+                runs = []
+                for c in sorted((c for c in P.chars if c["text"] == "_"), key=lambda c: (round(c["top"]), c["x0"])):
+                    r = runs[-1] if runs else None
+                    if r and abs(r["top"] - c["top"]) < 2 and c["x0"] - r["x1"] < 2: r["x1"] = c["x1"]
+                    else: runs.append({"x0": c["x0"], "x1": c["x1"], "top": c["top"], "bottom": c["bottom"], "kind": "run"})
+                for r in list(P.rects) + list(P.lines):
+                    if r["x1"] - r["x0"] > 30 and abs(r["bottom"] - r["top"]) < 2:
+                        runs.append({"x0": r["x0"], "x1": r["x1"], "top": r["top"], "bottom": r["bottom"], "kind": "rule"})
+                def word_at(test): return " ".join(w["text"].strip("_") for w in sorted((w for w in ws if test(w)), key=lambda w: (round(w["top"]), w["x0"])))
+                found = []
+                for r in runs:
+                    if r["x1"] - r["x0"] < 25: continue
+                    t = ""
+                    if r["kind"] == "run":
+                        same = lambda w: abs(w["bottom"] - r["bottom"]) < 4
+                        # the label can be glued to the line ("____Initial"), so it's looked up letter by letter
+                        right = "".join(c["text"] for c in P.chars if abs(c["bottom"] - r["bottom"]) < 4 and r["x1"] - 1 <= c["x0"] < r["x1"] + 45 and c["text"] != "_").strip()
+                        left = word_at(lambda w: same(w) and w["x1"] <= r["x0"] + 2 and w["x1"] > r["x0"] - 90 and "_" not in w["text"])
+                        if re.match(r"initial", right, re.I): t = "initial"
+                        elif re.search(r"name\s*:?$", left, re.I): t = "name"
+                        elif re.search(r"signature\s*:?$", left, re.I): t = "signature"
+                        elif re.search(r"date\s*:?$", left, re.I): t = "date"
+                        y = H - r["bottom"] + 2.0
+                    else:
+                        under = word_at(lambda w: 2 < w["top"] - r["bottom"] < 26 and w["x1"] > r["x0"] - 4 and w["x0"] < r["x1"] + 4)
+                        if re.search(r"masterpiece|representative|contractor", under, re.I): t = ""
+                        elif re.match(r"(customer|homeowner)?\s*signature$", under, re.I): t = "signature"
+                        elif re.match(r"date$", under, re.I): t = "date"
+                        y = H - r["top"]
+                    if not t: continue
+                    line = H - y
+                    above = [c["bottom"] for c in P.chars if c["bottom"] < line - 3 and c["x1"] > r["x0"] and c["x0"] < r["x1"] and c["text"].strip() and c["text"] != "_"]
+                    found.append({"type": t, "page": pi, "x0": round(r["x0"], 2), "x1": round(r["x1"], 2), "y": round(y, 2), "top": round(y + 12, 2),
+                                  "room": round(min(60, line - max(above)) if above else 40, 2), "_line": line})
+                found.sort(key=lambda f: (f["_line"], f["x0"]))
+                # the words, a paragraph at a time, with each initial after the part it belongs to
+                lines = []
+                for w in sorted(ws, key=lambda w: (w["top"], w["x0"])):
+                    if lines and abs(lines[-1]["bottom"] - w["bottom"]) < 4: lines[-1]["w"].append(w)
+                    else: lines.append({"bottom": w["bottom"], "top": w["top"], "x0": w["x0"], "w": [w]})
+                stops = [f["_line"] for f in found]
+                para, last = [], None
+                def close():
+                    if para: out["text"].append({"page": pi, "say": re.sub(r"\s+([.,;:])", r"\1", " ".join(para))}); del para[:]
+                n = 0
+                for ln in lines:
+                    while n < len(found) and found[n]["_line"] < ln["bottom"] - 4:
+                        close(); out["text"].append({"page": pi, "field": len(out["fields"]) + n}); n += 1
+                    if any(abs(st - ln["bottom"]) < 6 for st in stops) or any(2 < ln["top"] - st < 26 for st, f in zip(stops, found) if f["type"] != "initial"): continue   # the line itself, and the label under it
+                    words = " ".join(w["text"] for w in sorted(ln["w"], key=lambda w: w["x0"]))
+                    if re.match(r"^\d+\s*\.", words) or (last is not None and ln["top"] - last > 8): close()
+                    para.append(words); last = ln["bottom"]
+                close()
+                while n < len(found): out["text"].append({"page": pi, "field": len(out["fields"]) + n}); n += 1
+                for f in found: f.pop("_line"); out["fields"].append(f)
+    except Exception as e:
+        out["error"] = str(e)
+    return json.dumps(out)
+

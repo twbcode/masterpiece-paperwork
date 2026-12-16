@@ -62,6 +62,11 @@ input[type=text], textarea { font: 16px var(--font); padding: 12px; border: 1px 
 @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 2.5s; } }
 .big-ok { display: flex; gap: 14px; align-items: center; }
 .big-ok .tick { width: 44px; height: 44px; border-radius: 50%; background: var(--good); color: #fff; display: grid; place-items: center; font-size: 24px; flex: none; }
+.say { display: grid; gap: 12px; font-size: 15.5px; overflow-wrap: anywhere; } .say p.t { font-weight: 700; font-size: 17px; }
+.ini { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; border-left: 4px solid var(--accent); background: var(--accent-soft); border-radius: 0 10px 10px 0; padding: 10px 12px; }
+.ini button { min-width: 150px; } .ini.done { background: var(--good-bg); border-color: var(--good); } .ini img { height: 34px; width: auto; display: block; }
+.inis { display: flex; gap: 14px; align-items: end; flex-wrap: wrap; } .inis .pad { width: 190px; } .inis .pad canvas { height: 90px; } .inis .pad .line { bottom: 20px; } .inis .pad .hint { bottom: 2px; font-size: 12px; } .inis input { width: 110px; text-transform: uppercase; }
+.goes { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; } .goes li::before { content: "✓"; color: var(--good); font-weight: 700; margin-right: 8px; } .goes li.no::before { content: "–"; color: var(--muted); }
 footer { text-align: center; color: #8a9591; font-size: 13px; padding: 0 16px 30px; }
 [hidden] { display: none !important; }
 </style>
@@ -119,6 +124,7 @@ async function renderPdf(bytes, holder) {
 }
 
 /* ---------------------------------------------------------------- views */
+const practiceBar = () => { if (info.practice && !$("#prac")) { const d = document.createElement("div"); d.id = "prac"; d.className = "note warn"; d.style.cssText = "max-width:828px;margin:18px auto -6px"; d.innerHTML = "<b>Practice.</b> This is what a customer sees. Nothing you sign here is real."; document.body.insertBefore(d, main); } };
 function viewDone(signedAt) {
   main.innerHTML = '<h1>Your contract is signed</h1>' +
     '<div class="card"><div class="big-ok"><div class="tick">✓</div><div><b>Signed' + (signedAt ? " " + esc(niceDate(signedAt)) : "") + '.</b><p class="muted">A copy was emailed to ' + esc(info.customer_email) + '.</p></div></div>' +
@@ -132,24 +138,28 @@ function viewClosed(text) {
 }
 function viewSign() {
   const name = info.customer_name, hd = info.homeowner_disclosure;
-  const N = hd ? { read: 3, sign: 4 } : { read: 2, sign: 3 };
+  const papers = info.papers || [], R = hd ? 3 : 2, N = { read: R, sign: R + 1 + papers.length };
   const acked = () => !hd || hd.acknowledged;
+  const short = info.doc_name.replace(/^\S+\s+/, ""), list = (a) => a.length < 2 ? a.join("") : a.slice(0, -1).join(", ") + " and " + a[a.length - 1];
+  const signs = () => [short].concat(papers.filter(x => x.answer !== "no").map(x => x.title));      // what the signature goes on
+  const nextUp = () => papers.find(x => !x.done);
   main.innerHTML =
-    '<div><p class="muted">For ' + esc(name) + '</p><h1>Review and sign your ' + esc(info.doc_name.replace(/^\S+\s+/, "")) + '</h1></div>' +
+    '<div><p class="muted">For ' + esc(name) + '</p><h1>Review and sign your ' + esc(short) + '</h1>' +
+      (papers.length ? '<p class="muted" style="margin-top:6px">With it: the ' + esc(list(papers.map(x => x.title))) + '. You sign once, at the end.</p>' : "") + '</div>' +
     (info.message ? '<div class="card"><p>' + esc(info.message).replace(/\n/g, "<br>") + '</p></div>' : "") +
     // 1. consent
     '<section class="card" id="c1"><div class="head"><span class="step">1</span><h2>Agree to sign electronically</h2></div>' +
       '<details class="disc" id="disc" open><summary>Read the electronic records and signature disclosure</summary><div>' +
-        '<p>Masterpiece Construction Experts ("Masterpiece") would like to give you this contract, and the notices and copies that go with it, electronically, and have you sign it electronically.</p><ul>' +
+        '<p>Masterpiece Construction Experts ("Masterpiece") would like to give you this contract, ' + (papers.length ? 'the papers that go with it (the ' + esc(list(papers.map(x => x.title))) + '), ' : "") + 'and the notices and copies that go with it, electronically, and have you sign it electronically.</p><ul>' +
         '<li><b>Paper copies.</b> You can ask for a paper copy of this contract at any time, at no charge: call ' + esc(info.phone) + ' or email ' + esc(info.office_email) + '.</li>' +
         '<li><b>Signing on paper instead.</b> You don\'t have to sign electronically. To sign on paper, don\'t sign here; contact us and we\'ll arrange it.</li>' +
         '<li><b>Withdrawing your agreement.</b> You can withdraw your agreement to use electronic records at any time before you sign, by contacting us. It doesn\'t affect anything you already signed electronically.</li>' +
-        '<li><b>What this covers.</b> This contract and the notices, receipts and copies we send you about it.</li>' +
+        '<li><b>What this covers.</b> This contract' + (papers.length ? ", the papers named above," : "") + ' and the notices, receipts and copies we send you about it.</li>' +
         '<li><b>Your email address.</b> Tell us if it changes, so your copies reach you.</li>' +
         '<li><b>What you need.</b> A phone, tablet or computer with a current web browser that can show PDF files, an email account, and a way to save or print a PDF for your records.</li>' +
         '<li><b>Your copy.</b> After you sign, we email you the signed contract, and you can download it from this page.</li></ul>' +
         '</div></details>' +
-      '<label class="check"><input type="checkbox" id="k1"' + (info.consented ? " checked" : "") + '><span>I\'ve read the disclosure above and I agree to use electronic records and signatures for this contract.</span></label>' +
+      '<label class="check"><input type="checkbox" id="k1"' + (info.consented ? " checked" : "") + '><span>I\'ve read the disclosure above and I agree to use electronic records and signatures for this contract' + (papers.length ? " and the papers that go with it" : "") + '.</span></label>' +
       '<div class="row"><button class="btn btn-primary" id="go1"' + (info.consented ? " hidden" : "") + '>Continue</button></div>' +
     '</section>' +
     // 2. Idaho homeowner disclosure (Idaho Code 45-525), acknowledged before the contract is signed
@@ -163,16 +173,19 @@ function viewSign() {
     '<section class="card" id="c2"' + (info.consented && acked() ? "" : " hidden") + '><div class="head"><span class="step">' + N.read + '</span><h2>Read the contract</h2></div>' +
       '<div class="row"><button class="btn btn-secondary" id="dl0">Download a copy</button></div>' +
       '<div class="doc" id="doc"></div>' +
-      '<label class="check"><input type="checkbox" id="k2"><span>I was able to open and read the contract above.</span></label></section>' +
+      '<label class="check"><input type="checkbox" id="k2"><span>I was able to open and read the contract above.</span></label>' +
+      (papers.length ? '<div class="row"><button class="btn btn-primary" id="go2"' + (papers.some(x => x.done) ? " hidden" : "") + '>Continue</button></div>' : "") + '</section>' +
+    papers.map((x, i) => paperCard(x, R + 1 + i)).join("") +
     // 3. sign
-    '<section class="card" id="c3"' + (info.consented && acked() ? "" : " hidden") + '><div class="head"><span class="step">' + N.sign + '</span><h2>Sign</h2></div>' +
+    '<section class="card" id="c3"' + (info.consented && acked() && !nextUp() ? "" : " hidden") + '><div class="head"><span class="step">' + N.sign + '</span><h2>Sign</h2></div>' +
       '<label class="f">Your full name<input type="text" id="nm" autocomplete="name" value="' + esc(name) + '"></label>' +
       '<div class="row"><div class="tabs" role="group" aria-label="How to sign"><button type="button" id="t-draw" aria-pressed="true">Draw</button><button type="button" id="t-type" aria-pressed="false">Type</button></div>' +
         '<button type="button" class="btn-link" id="clr">Clear</button></div>' +
       '<div class="pad"><canvas id="cv" aria-label="Signature pad: draw your signature here"></canvas><div class="line"></div><div class="hint" id="hint">Sign here with your finger or mouse</div></div>' +
-      '<label class="check"><input type="checkbox" id="k3"><span>I\'m signing this ' + esc(info.doc_name.replace(/^\S+\s+/, "")) + ' and I agree to its terms. My electronic signature is the legal equivalent of my handwritten signature.</span></label>' +
+      (papers.length ? '<div><p style="font-weight:600;margin-bottom:6px">Your signature goes on:</p><ul class="goes" id="goes"></ul></div>' : "") +
+      '<label class="check"><input type="checkbox" id="k3"><span id="k3t"></span></label>' +
       '<div id="err" aria-live="polite"></div>' +
-      '<div class="row"><button class="btn btn-primary" id="go3" disabled>Sign the contract</button></div>' +
+      '<div class="row"><button class="btn btn-primary" id="go3" disabled></button><span class="muted" id="why"></span></div>' +
       '<div><button type="button" class="btn-link" id="dec">I don\'t want to sign this</button></div>' +
     '</section>';
 
@@ -186,7 +199,22 @@ function viewSign() {
     if (!acked()) { $("#cd").hidden = false; $("#cd").scrollIntoView({ behavior: "smooth", block: "start" }); return; }
     showContract();
   };
-  const showContract = () => { $("#c2").hidden = false; $("#c3").hidden = false; renderPdf(pdfBytes, $("#doc")); $("#c2").scrollIntoView({ behavior: "smooth", block: "start" }); };
+  const showContract = () => { $("#c2").hidden = false; if (!nextUp()) $("#c3").hidden = false; renderPdf(pdfBytes, $("#doc")); $("#c2").scrollIntoView({ behavior: "smooth", block: "start" }); };
+  // what's being signed, in words: it changes with a yes or a no
+  const sayIt = () => {
+    const w = signs(), g = $("#goes");
+    $("#k3t").textContent = w.length > 1 ? "I'm signing the " + list(w) + ", and I agree to their terms. My electronic signature is the legal equivalent of my handwritten signature."
+      : "I'm signing this " + short + " and I agree to its terms. My electronic signature is the legal equivalent of my handwritten signature.";
+    if (g) g.innerHTML = "<li>" + esc(short) + "</li>" + papers.map(x => x.answer === "no" ? '<li class="no">Not on the ' + esc(x.title) + ", because you said no</li>" : "<li>" + esc(x.title) + "</li>").join("");
+    const b = $("#go3"); if (!$(".spin", b)) b.textContent = w.length > 1 ? "Sign all " + w.length : "Sign the contract";
+  };
+  signLabel = sayIt; sayIt();
+  const goOn = () => {                                                     // the next paper, or the signature
+    const x = nextUp(), el = x ? $("#p-" + x.key) : $("#c3");
+    el.hidden = false; if (x && !x.shown) { x.shown = true; startPaper(x, goOn); } sayIt(); el.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  if ($("#go2")) $("#go2").onclick = () => { if (!$("#k2").checked) { alertIn("#c2", "Please tick the box to confirm you could read the contract."); return; } const n = $("#c2 .note.bad"); if (n) n.remove(); $("#go2").hidden = true; goOn(); };
+  if (info.consented && acked()) papers.forEach((x) => { if (x.done || papers.some(y => y.done) && x === nextUp()) { x.shown = true; $("#p-" + x.key).hidden = false; startPaper(x, goOn); } });
   if (hd && !hd.acknowledged) $("#god").onclick = async () => {
     if (!$("#kd").checked) { alertIn("#cd", "Please tick the box to confirm you read the disclosure."); return; }
     $("#god").disabled = true;
@@ -198,6 +226,69 @@ function viewSign() {
   $("#dl0").onclick = () => download(pdfBytes, info.doc_name + ".pdf");
   setupPad();
   $("#dec").onclick = viewDecline;
+}
+/* ---------------------------------------------------------------- the papers that go with the contract */
+let signLabel = () => {};
+function paperCard(x, n) {
+  const ini = x.fields.filter(f => f.type === "initial").length;
+  const plain = (t) => String(t || "").toLowerCase().replace(/[^a-z]/g, "");
+  const say = (x.text || []).filter((t, i) => i || plain(t.say) !== plain(x.title)).map((t, i) => t.say !== undefined ? '<p' + (i || t.say.length > 60 ? "" : ' class="t"') + '>' + esc(t.say) + '</p>'
+    : x.fields[t.field] && x.fields[t.field].type === "initial" ? '<div class="ini" data-ini="' + t.field + '"><button type="button" class="btn btn-primary">Initial here</button><span class="muted">for the part above</span></div>' : "").join("");
+  return '<section class="card" id="p-' + x.key + '" hidden><div class="head"><span class="step">' + n + '</span><h2>' + esc(x.title) + '</h2></div>' +
+    (ini ? '<p>Read it, and put your initials in ' + ini + ' places.</p><div class="inis"><label class="f">Your initials<input type="text" maxlength="4" autocomplete="off" autocapitalize="characters" data-it></label><div class="pad"><canvas data-ip aria-label="Your initials: typed, or drawn with your finger or mouse"></canvas><div class="line"></div><div class="hint">Type them, or draw here</div></div><button type="button" class="btn-link" data-ic>Clear</button></div>' : "") +
+    '<div class="say">' + say + '</div>' +
+    '<details class="disc"' + (say ? "" : " open") + '><summary>See the page itself</summary><div><div class="doc" data-pdoc></div><div class="row"><button type="button" class="btn btn-secondary" data-pdl>Download a copy</button></div></div></details>' +
+    (x.choice ? '<div role="radiogroup" aria-label="' + esc(x.title) + '" style="display:grid;gap:10px"><label class="check"><input type="radio" name="a-' + x.key + '" value="yes"' + (x.answer === "yes" ? " checked" : "") + '><span><b>Yes, I give this permission.</b> My signature and printed name go on this form.</span></label>' +
+        '<label class="check"><input type="radio" name="a-' + x.key + '" value="no"' + (x.answer === "no" ? " checked" : "") + '><span><b>No, I don\'t give this permission.</b> You can still sign the contract.</span></label></div>'
+      : '<label class="check"><input type="checkbox" data-read' + (x.done ? " checked" : "") + '><span>I have read the ' + esc(x.title) + '.</span></label>') +
+    '<div class="row"><button type="button" class="btn btn-primary" data-pgo' + (x.done ? " hidden" : "") + '>Continue</button></div></section>';
+}
+function startPaper(x, goOn) {
+  const el = $("#p-" + x.key), bytes = b64bytes(x.pdf), go = $("[data-pgo]", el), det = $("details", el), spots = Array.from(el.querySelectorAll("[data-ini]")), sel = "#p-" + x.key, calm = () => { const n = $(sel + " .note.bad"); if (n) n.remove(); };
+  const show = () => { if (det.open && !det.dataset.on) { det.dataset.on = "1"; renderPdf(bytes, $("[data-pdoc]", el)); } }; det.addEventListener("toggle", show); show();
+  $("[data-pdl]", el).onclick = () => download(bytes, x.title + ".pdf");
+  let placed = new Set();
+  if (spots.length) {
+    const it = $("[data-it]", el), p = inkPad($("[data-ip]", el), $(".pad .hint", el), () => { placed.clear(); paint(); });
+    const guess = (info.customer_name || "").replace(/&.*$/, "").trim().split(/\s+/); it.value = guess.length > 1 ? (guess[0][0] + guess[guess.length - 1][0]).toUpperCase() : "";
+    const paint = () => { spots.forEach(d => { const on = placed.has(d.dataset.ini), png = on && p.png(); d.classList.toggle("done", !!on); d.innerHTML = on ? '<img alt="Your initials" src="' + png + '"><span>Initialed</span>' : '<button type="button" class="btn btn-primary">Initial here</button><span class="muted">for the part above</span>'; const b = $("button", d); if (b) b.onclick = () => { if (!p.has()) { alertIn(sel, "Type or draw your initials at the top first."); it.focus(); return; } calm(); placed.add(d.dataset.ini); paint(); }; }); };
+    it.addEventListener("input", () => p.type(it.value.trim().toUpperCase())); $("[data-ic]", el).onclick = () => { it.value = ""; p.clear(); };
+    if (x.done) { spots.forEach(d => { d.classList.add("done"); d.innerHTML = "<span>✓ Initialed</span>"; }); $(".inis", el).hidden = true; } else { paint(); p.ready.then(() => { if (it.value) p.type(it.value); }); }
+    x.pad = p;
+  }
+  const radios = Array.from(el.querySelectorAll('input[type=radio]'));
+  // a yes or no can still be changed until it's signed
+  radios.forEach(r => r.addEventListener("change", async () => { calm(); if (!x.done) return; const was = x.answer, a = r.value; radios.forEach(q => { q.disabled = true; }); try { await call("paper", { key: x.key, answer: a }); x.answer = a; $("#k3").checked = false; $("#k3").dispatchEvent(new Event("change")); signLabel(); } catch (e) { radios.forEach(q => { q.checked = q.value === was; }); alertIn(sel, e.message); } radios.forEach(q => { q.disabled = false; }); }));
+  go.onclick = async () => {
+    const body = { key: x.key };
+    if (spots.length) { const left = spots.filter(d => !placed.has(d.dataset.ini)); if (left.length) { alertIn(sel, "There " + (left.length === 1 ? "is 1 place" : "are " + left.length + " places") + " left to initial."); left[0].scrollIntoView({ behavior: "smooth", block: "center" }); return; } body.initialed = placed.size; body.initials = x.pad.png(); }
+    if (x.choice) { const r = radios.find(q => q.checked); if (!r) { alertIn(sel, "Please choose yes or no."); return; } body.answer = r.value; }
+    else { const k = $("[data-read]", el); if (!k.checked) { alertIn(sel, "Please tick the box to confirm you read it."); return; } body.read = true; }
+    go.disabled = true; try { await call("paper", body); } catch (e) { go.disabled = false; alertIn(sel, e.message); return; }
+    calm(); x.done = true; x.answer = body.answer || ""; go.hidden = true; const k = $("[data-read]", el); if (k) k.disabled = true; if (spots.length) $(".inis", el).hidden = true; goOn();
+  };
+}
+/* a small box for initials: typed in a handwriting font, or drawn */
+function inkPad(cv, hint, changed) {
+  const ctx = cv.getContext("2d"); let has = false, last = null, typed = "", lastW = 0;
+  const size = () => { const r = cv.getBoundingClientRect(), d = window.devicePixelRatio || 1; cv.width = Math.round(r.width * d); cv.height = Math.round(r.height * d); ctx.setTransform(d, 0, 0, d, 0, 0); ctx.lineCap = ctx.lineJoin = "round"; ctx.strokeStyle = ctx.fillStyle = "#14213d"; ctx.lineWidth = 2.6; };
+  const wipe = () => { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height); ctx.restore(); has = false; hint.hidden = false; };
+  const type = (t) => { typed = t; wipe(); if (t) { const r = cv.getBoundingClientRect(); let fs = 52; do { ctx.font = "600 " + fs + "px Caveat, 'Segoe Script', 'Brush Script MT', cursive"; fs -= 2; } while (ctx.measureText(t).width > r.width * 0.86 && fs > 16); ctx.fillText(t, (r.width - ctx.measureText(t).width) / 2, r.height - 26); has = true; hint.hidden = true; } changed(); };
+  const pos = (e) => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  cv.addEventListener("pointerdown", (e) => { if (typed) { typed = ""; wipe(); } cv.setPointerCapture(e.pointerId); last = pos(e); });
+  cv.addEventListener("pointermove", (e) => { if (!last) return; const p = pos(e); ctx.beginPath(); ctx.moveTo(last[0], last[1]); ctx.lineTo(p[0], p[1]); ctx.stroke(); last = p; has = true; hint.hidden = true; });
+  const up = () => { if (last) { last = null; changed(); } }; cv.addEventListener("pointerup", up); cv.addEventListener("pointercancel", up);
+  let ok; const ready = new Promise(r => { ok = r; });
+  new ResizeObserver(() => { const w = cv.getBoundingClientRect().width; if (w && w !== lastW && (!has || typed)) { const first = !lastW; lastW = w; size(); if (typed) type(typed); if (first) (document.fonts ? document.fonts.load("600 40px Caveat").catch(() => {}) : Promise.resolve()).then(ok); } }).observe(cv);
+  return { type, ready, has: () => has, clear: () => { typed = ""; wipe(); changed(); }, png: () => inkPng(cv, ctx) };
+}
+/* what was drawn, trimmed to its ink, as a PNG */
+function inkPng(cv, ctx) {
+  const w = cv.width, h = cv.height, d = ctx.getImageData(0, 0, w, h).data; let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3] > 20) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  if (x1 < 0) return "";
+  const m = 6, o = document.createElement("canvas"); o.width = x1 - x0 + 2 * m; o.height = y1 - y0 + 2 * m;
+  o.getContext("2d").drawImage(cv, x0 - m, y0 - m, o.width, o.height, 0, 0, o.width, o.height); return o.toDataURL("image/png");
 }
 function alertIn(sel, msg) {
   let n = $(sel + " .note.bad"); if (!n) { n = document.createElement("div"); n.className = "note bad"; $(sel).appendChild(n); }
@@ -227,22 +318,17 @@ function setupPad() {
   $("#clr").onclick = () => (mode === "type" ? typed() : clear());
   $("#nm").addEventListener("input", () => { if (mode === "type") typed(); ready(); });
   $("#k3").addEventListener("change", ready); $("#k2").addEventListener("change", ready);
-  function ready() { $("#go3").disabled = !(drawn && $("#k2").checked && $("#k3").checked && $("#nm").value.trim().length > 1); }
+  function ready() {
+    const w = !$("#k2").checked ? "Tick the box under the contract first." : $("#nm").value.trim().length < 2 ? "Type your full name." : !drawn ? "Add your signature." : !$("#k3").checked ? "Tick the box above." : "";
+    $("#go3").disabled = !!w; $("#why").textContent = w;
+  }
+  ready();
   // size the pad when it's shown (it starts hidden until the customer agrees to sign electronically)
   let lastW = 0;
   const ro = new ResizeObserver(() => { const w = cv.getBoundingClientRect().width; if (w && w !== lastW && !drawn) { lastW = w; size(); if (mode === "type") typed(); } });
   ro.observe(cv);
   if (document.fonts) document.fonts.load("600 40px Caveat").catch(() => {});
-  // the signature, trimmed to its ink, as a PNG
-  const png = () => {
-    const w = cv.width, h = cv.height, d = ctx.getImageData(0, 0, w, h).data;
-    let x0 = w, y0 = h, x1 = -1, y1 = -1;
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3] > 20) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
-    if (x1 < 0) return "";
-    const m = 6, o = document.createElement("canvas"); o.width = x1 - x0 + 2 * m; o.height = y1 - y0 + 2 * m;
-    o.getContext("2d").drawImage(cv, x0 - m, y0 - m, o.width, o.height, 0, 0, o.width, o.height);
-    return o.toDataURL("image/png");
-  };
+  const png = () => inkPng(cv, ctx);
   $("#go3").onclick = async () => {
     const b = $("#go3"); b.disabled = true; b.innerHTML = '<span class="spin"></span> Signing…';
     $("#err").innerHTML = '<div class="note warn" id="wait-note" role="status">This can take up to a minute. Please don\'t click Sign again, refresh, or close this page.</div>';
@@ -251,7 +337,7 @@ function setupPad() {
       await call("sign", { name: $("#nm").value.trim(), signature: png(), method: mode, agree: true, can_open: $("#k2").checked });
       window.removeEventListener("beforeunload", stay);
       viewWaiting();
-    } catch (e) { window.removeEventListener("beforeunload", stay); $("#dec").hidden = false; b.textContent = "Sign the contract"; ready(); $("#err").innerHTML = '<div class="note bad">' + esc(e.message) + "</div>"; }
+    } catch (e) { window.removeEventListener("beforeunload", stay); $("#dec").hidden = false; b.innerHTML = ""; signLabel(); ready(); $("#err").innerHTML = '<div class="note bad">' + esc(e.message) + "</div>"; }
   };
 }
 
@@ -284,7 +370,7 @@ async function viewWaiting() {
   try { const r = await Promise.race([fetch("https://api.ipify.org?format=json"), new Promise((_, no) => setTimeout(() => no(), 2500))]); ip = (await r.json()).ip || ""; } catch (_) {}
   try { info = await call("open"); }
   catch (e) { return fail(e.message); }
-  $("#contact").textContent = "Office " + info.phone;
+  $("#contact").textContent = "Office " + info.phone; practiceBar();
   pdfBytes = info.pdf ? b64bytes(info.pdf) : null;
   if (info.status === "completed") return viewDone(info.signed_at);
   if (info.status === "signed") return viewWaiting();
