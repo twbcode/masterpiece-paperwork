@@ -657,6 +657,20 @@ async function saveForm(kind, f) {
   try { await writeBytes(await Store.root.getDirectoryHandle(FORMS_DIR, { create: true }), info.file, bytes); }
   catch (e) { const err = new Error("The program couldn't save into the folder you chose (" + (e && e.name) + "). Choose a different folder, like the Desktop, and try again."); err.folder = true; throw err; }
 }
+/* Several files at once: each one is recognized by the words on it. The papers that go with a contract can be among them. */
+async function saveManyForms(files) {
+  const out = { added: [], not: [] };
+  for (const f of files) {
+    try {
+      const t = isPdf(f) ? await pdfText(new Uint8Array(await f.arrayBuffer())) : null;
+      const k = t && Object.keys(FORM_INFO).find(x => FORM_INFO[x].must.test(t)), q = t && !k && Object.keys(PAPERS).find(x => PAPERS[x].must.test(t));
+      if (k) { await saveForm(k, f); out.added.push(FORM_INFO[k].title); }
+      else if (q) { const found = await savePaper(q, f); out.added.push(PAPERS[q].title + " (found " + found + ")"); }
+      else out.not.push(f.name + ": not one of the forms.");
+    } catch (e) { if (e.folder) throw e; out.not.push(f.name + ": " + e.message); }
+  }
+  return out;
+}
 /* after the folder is open: ask for the blank forms the first time, otherwise show the jobs */
 async function enterApp() { try { await loadJobs(); } catch (e) { console.error(e); } try { await syncReaderKey(); } catch (_) {}
   const tick = () => esignRefresh().then(ch => { if (ch && current.name === "home") render(); });
@@ -1234,13 +1248,15 @@ function viewPermission() {
 }
 
 /* ---------- first run: the three blank forms */
-async function viewForms() {
+async function viewForms(said) {
   const have = {};
   for (const k of ["estimate", "contract", "invoice"]) have[k] = !!(await customForm(k));
   const all = Object.values(have).every(Boolean);
   view.innerHTML = '<div class="narrow" style="max-width:620px"><div class="card">' +
     '<div class="card-head"><span class="section-title">One-time setup</span><h2>Add the three blank forms</h2>' +
     '<p class="muted">The empty Estimate, Sales Contract and Final Invoice forms that everything is typed onto. They\'re saved in your paperwork folder, not online. You only do this once.</p></div>' +
+    '<button class="btn btn-secondary btn-block" type="button" id="many">Pick them all at once</button><p class="hint">The Procedure Sheet and the consent form can be in there too.</p>' +
+    (said ? (said.added.length ? '<div class="note ok"><b>Added</b><span>' + said.added.map(esc).join("<br>") + '</span></div>' : "") + (said.not.length ? '<div class="note bad"><b>Not added</b><span>' + said.not.map(esc).join("<br>") + '</span></div>' : "") : "") +
     '<div class="settings-list">' + ["estimate", "contract", "invoice"].map(k =>
       '<div class="form-row"><div><b>' + esc(FORM_INFO[k].title) + '</b><p class="hint">' + (have[k] ? '<span class="done-badge">' + CHECK + ' Added</span>' : "The blank PDF") + '</p></div>' +
       '<button class="btn ' + (have[k] ? "btn-secondary" : "btn-primary") + '" type="button" data-add="' + k + '">' + (have[k] ? "Replace" : "Add") + '</button></div>').join("") + '</div>' +
@@ -1257,6 +1273,10 @@ async function viewForms() {
     }
     viewForms();
   }));
+  $("#many").addEventListener("click", async () => {
+    const fs = await pickFiles("application/pdf,.pdf"); if (!fs.length) return;
+    try { busy("Reading the forms…"); const said2 = await saveManyForms(fs); unbusy(); viewForms(said2); } catch (e) { unbusy(); showError(e); }
+  });
   $("#cont").addEventListener("click", () => go("home"));
 }
 
