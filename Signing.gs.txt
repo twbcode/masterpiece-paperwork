@@ -133,6 +133,18 @@ function setup() {
   Logger.log("Next: Deploy > New deployment > Web app, Execute as: Me, Who has access: Anyone.");
 }
 
+/* Run this one in the editor when somebody asks who got which email: the last few contracts, every email that went out for
+   each, and the address it went to. It sends and changes nothing. */
+function whoGotWhat() {
+  var it = P.folder().getFolders(), all = [];
+  while (it.hasNext()) { var f = it.next(); if (/^[a-f0-9]{24}$/.test(f.getName())) all.push({ id: f.getName(), at: f.getDateCreated().getTime() }); }
+  all.sort(function (a, b) { return b.at - a.at; }).slice(0, 5).forEach(function (x) {
+    var env = load(x.id); if (!env) return;
+    Logger.log((env.practice ? "PRACTICE " : "") + env.doc_name + ", " + env.status + ", customer's address: " + env.customer_email);
+    env.events.filter(function (e) { return e.type === "emailed" || e.type === "copies_emailed"; }).forEach(function (e) { Logger.log("   " + P.fmt(e.at) + "  " + (e.type === "emailed" ? "signing link" : "signed copy") + " to " + [].concat(e.to).join(" and ")); });
+  });
+}
+
 /* ================================================================ web app */
 function doGet() {
   return ContentService.createTextOutput("Masterpiece e-signature service is running.");
