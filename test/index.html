@@ -323,7 +323,7 @@ dialog .row { justify-content: flex-end; margin-top: 6px; }
 (() => {
 "use strict";
 /* ================================================================ basics */
-const APP_VERSION = "1.5.0";
+const APP_VERSION = "1.5.1";
 /* The same program as a practice page (the masterpiece-sign site, /practice/): one made-up customer, open on the sales
    contract. It only knows the practice key from its link, and keeps its files apart from everything else. */
 const PRACTICE = /\/practice\/(index\.html)?$/.test(location.pathname);
@@ -842,7 +842,7 @@ async function esignSend(job) {
       for (const k of v.papers) { const q = await paperFields(have[k]); if (!(q.fields || []).some(x => x.type === "signature")) throw new Error("The signature line on the " + PAPERS[k].title + " couldn't be found. Add it again in Settings."); papers.push({ title: PAPERS[k].title, choice: !!PAPERS[k].choice, pdf: b64of(have[k]), fields: q.fields, text: q.text, pages: q.pages }); }
     }
     const r = await esignCall("create", { pdf: b64of(bytes), papers, fields: f.fields, pages: f.pages, email: v.email, message: v.message, customer_name: job.name,
-      homeowner_disclosure: true, contractor_signer: SHARED.esign_disclosure_signer || "", doc_name: job.contract.file.replace(/\.pdf$/i, ""), job: job.folder.join("/") });
+      homeowner_disclosure: true, contractor_signer: SHARED.esign_disclosure_signer || "", doc_name: job.contract.file.replace(/\.pdf$/i, ""), job: job.folder.join("/"), deposit: String(job.contract.deposit || "") });
     job.email = v.email;
     job.contract.esign = { id: r.id, status: "sent", email: v.email, sent_at: nowIso(), file: job.contract.file, with: papers.map(q => q.title) };
     await saveJob(job); unbusy();

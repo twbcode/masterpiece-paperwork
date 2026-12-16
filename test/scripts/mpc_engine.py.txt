@@ -149,6 +149,7 @@ PAY_URL = "https://checkout.square.site/merchant/ML9HVHFH1H8GA/checkout/G7QNAC6P
 VENMO_URL = "https://www.paypal.com/qrcodes/venmocs/ad306aa5-4ea1-4022-8dfd-c6f5a0bd7b6e?created=1718381611"
 ZELLE_URL = "https://enroll.zellepay.com/qr-codes?data=eyJ0b2tlbiI6IjIwODg2NjYyMTEiLCJuYW1lIjoiVE9SSSBSVVVEIiwiYWN0aW9uIjoiUGF5bWVudCJ9"
 CARLITO = "/usr/share/fonts/truetype/crosextra/Carlito-Regular.ttf"
+VENMO_NOTE = ("Scan to pay with Venmo", "(camera, scanner or Venmo app)")
 ZELLE_NOTE = ("Scan inside your bank's Zelle", "(not with the phone camera)")
 
 # Chrome-style dinosaur drawn in the middle of the code (20 x 22 pixels).
@@ -188,7 +189,7 @@ def add_pay_qr(path, have_square=False):
                     if ch == "#":
                         c.rect(dx + k * px, dy + (21 - r) * px, px * 1.02, px * 1.02, stroke=0, fill=1)
         c.setFillColorRGB(0.2, 0.2, 0.2)
-        if isinstance(label, tuple):                              # Zelle: must be scanned inside the bank app
+        if isinstance(label, tuple):                              # a second line: how to scan it
             if have_square:
                 lx = x + size + 6; c.setFont("Carlito-Bold", 9); c.drawString(lx, y + size / 2 + 2, label[0])
                 c.setFont("Carlito", 9); c.drawString(lx, y + size / 2 - 9, label[1])
@@ -200,11 +201,15 @@ def add_pay_qr(path, have_square=False):
         c.drawCentredString(cx, y - 12, label)
     # Square stays in the middle, exactly where it was first added; Venmo on the left, Zelle on the right.
     if not have_square:                                          # contracts from before Venmo/Zelle already have it
-        code(PAY_URL, W / 2, "Scan to pay with Square", "H", True)
-    code(VENMO_URL, W / 2 - 130, "Scan to pay with Venmo", "M", False)
+        code(PAY_URL, W / 2, ("Scan to pay with Square", "(camera or scanner)"), "H", True)
+    code(VENMO_URL, W / 2 - 130, "Scan to pay with Venmo" if have_square else VENMO_NOTE, "M", False)
     code(ZELLE_URL, W / 2 + 130, ZELLE_NOTE, "M", False)
     c.save()
     pg.merge_page(PdfReader(io.BytesIO(buf.getvalue())).pages[0])
+    # reading it on the phone you'd scan with: the Square and Venmo codes open when they're tapped
+    from pypdf.annotations import Link
+    for url, cx in ((None if have_square else PAY_URL, W / 2), (VENMO_URL, W / 2 - 130)):
+        if url: w.add_annotation(len(w.pages) - 1, Link(rect=(cx - size / 2, y, cx + size / 2, y + size), url=url))
     with open(path, "wb") as fh: w.write(fh)
 
 

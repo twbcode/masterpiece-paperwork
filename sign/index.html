@@ -14,12 +14,12 @@
   --bad:#a3231b; --bad-bg:#fdecea; --good:#1f7a46; --good-bg:#e6f4ec; --warn-bg:#fff4e2; --r:12px; --font:"Figtree","Segoe UI",system-ui,-apple-system,sans-serif; }
 * { box-sizing: border-box; min-width: 0; }
 html { -webkit-text-size-adjust: 100%; }
-body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 var(--font); -webkit-font-smoothing: antialiased; padding-bottom: env(safe-area-inset-bottom); }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 var(--font); -webkit-font-smoothing: antialiased; min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; }
 header { background: #fff; border-bottom: 1px solid var(--line); padding: 12px max(16px, env(safe-area-inset-left)); padding-top: max(12px, env(safe-area-inset-top)); }
 header .in { max-width: 860px; margin: 0 auto; display: flex; align-items: center; gap: 12px; }
 header img { height: 40px; width: auto; }
 header .co { font-weight: 600; color: var(--muted); font-size: 14px; line-height: 1.25; }
-main { max-width: 860px; margin: 0 auto; padding: 22px 16px 60px; display: grid; gap: 18px; }
+main { width: 100%; max-width: 860px; margin: 0 auto; padding: 22px 16px 60px; display: grid; gap: 18px; align-content: start; flex: 1 0 auto; }
 h1 { font-size: clamp(24px, 5vw, 32px); line-height: 1.15; margin: 0; letter-spacing: -0.01em; text-wrap: balance; }
 h2 { font-size: 19px; margin: 0; }
 p { margin: 0; }
@@ -60,6 +60,17 @@ input[type=text], textarea { font: 16px var(--font); padding: 12px; border: 1px 
 .spin { width: 20px; height: 20px; border: 3px solid #cfe0d9; border-top-color: var(--accent); border-radius: 50%; animation: sp 0.8s linear infinite; flex: none; }
 @keyframes sp { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 2.5s; } }
+/* the same footer as masterpiececonstructionexperts.com */
+.site { background: #212120; color: #fff; margin-top: 28px; font-size: 15px; line-height: 1.5; }
+.site .cols { max-width: 1080px; margin: 0 auto; padding: 34px 20px 30px; display: grid; gap: 28px; grid-template-columns: repeat(4, 1fr); }
+.site h2 { font-size: 20px; font-weight: 600; line-height: 1.4; margin: 0 0 8px; color: #fff; }
+.site ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px; }
+.site a { color: #fff; text-decoration: none; } .site a:hover, .site a:focus-visible { text-decoration: underline; }
+.site .two { grid-template-columns: 1fr 1fr; gap: 7px 14px; }
+.site .end { background: #000; color: #e3e3e3; font-size: 14px; text-align: center; padding: 14px 20px calc(14px + env(safe-area-inset-bottom)); }
+.site .end a { color: #fff; text-decoration: underline; white-space: nowrap; }
+@media (max-width: 860px) { .site .cols { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 520px) { .site .cols { grid-template-columns: 1fr; text-align: center; } }
 .big-ok { display: flex; gap: 14px; align-items: center; }
 .big-ok .tick { width: 44px; height: 44px; border-radius: 50%; background: var(--good); color: #fff; display: grid; place-items: center; font-size: 24px; flex: none; }
 .say { display: grid; gap: 12px; font-size: 15.5px; overflow-wrap: anywhere; } .say p.t { font-weight: 700; font-size: 17px; }
@@ -67,7 +78,7 @@ input[type=text], textarea { font: 16px var(--font); padding: 12px; border: 1px 
 .ini button { min-width: 150px; } .ini.done { background: var(--good-bg); border-color: var(--good); } .ini img { height: 34px; width: auto; display: block; }
 .inis { display: flex; gap: 14px; align-items: end; flex-wrap: wrap; } .inis .pad { width: 190px; } .inis .pad canvas { height: 90px; } .inis .pad .line { bottom: 20px; } .inis .pad .hint { bottom: 2px; font-size: 12px; } .inis input { width: 110px; text-transform: uppercase; }
 .goes { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; } .goes li::before { content: "✓"; color: var(--good); font-weight: 700; margin-right: 8px; } .goes li.no::before { content: "–"; color: var(--muted); }
-footer { text-align: center; color: #8a9591; font-size: 13px; padding: 0 16px 30px; }
+.mini { text-align: center; color: #66716d; font-size: 13px; padding: 0 16px; }
 [hidden] { display: none !important; }
 </style>
 </head>
@@ -76,11 +87,21 @@ footer { text-align: center; color: #8a9591; font-size: 13px; padding: 0 16px 30
 <main id="main">
   <div class="card"><div class="row"><span class="spin"></span><span>Opening your contract…</span></div></div>
 </main>
-<footer>Your information is sent only to Masterpiece Construction Experts.</footer>
+<p class="mini">Your information is sent only to Masterpiece Construction Experts.</p>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<footer class="site">
+  <div class="cols">
+    <div><h2>Hours</h2><ul><li>Mon - Fri 9:00 am - 5:00 pm</li><li>Saturday Closed</li><li>Sunday Closed</li></ul></div>
+    <div><h2>Call - Text - Email</h2><ul><li><a href="tel:+12082881784">Main: (208) 288-1784</a></li><li><a href="tel:+12088666211">Mobile: (208) 866-6211</a></li><li><a href="mailto:mpce@masterpiececonstructionexperts.com">Click Here to Email</a></li></ul></div>
+    <div><h2>Service Areas</h2><ul class="two"><li>Nampa, ID</li><li>Meridian, ID</li><li>Kuna, ID</li><li>Eagle, ID</li><li>Caldwell, ID</li><li>Boise, ID</li><li>Star, ID</li><li>Garden City, ID</li><li style="grid-column:1/-1">Surrounding Treasure Valley Areas</li></ul></div>
+    <div><h2>Get Connected</h2><ul><li><a href="https://masterpiececonstructionexperts.com/" target="_blank" rel="noopener">Our website</a></li><li><a href="https://www.facebook.com/105455255984869" target="_blank" rel="noopener">Facebook</a></li><li><a href="https://www.instagram.com/masterpiececonstructionexperts" target="_blank" rel="noopener">Instagram</a></li><li><a href="https://www.youtube.com/@masterpiececonstructionexp/shorts" target="_blank" rel="noopener">YouTube</a></li></ul></div>
+  </div>
+  <div class="end">Copyright © <span id="yr">2026</span> Masterpiece Windows &amp; Doors is a proud part of Masterpiece Construction Experts LLC, proudly serving homeowners since 1997. All rights reserved. | <a href="https://masterpiececonstructionexperts.com/privacy-policy/" target="_blank" rel="noopener">Privacy Policy</a></div>
+</footer>
 <script>
 {
 "use strict";
+document.getElementById("yr").textContent = new Date().getFullYear();
 const DISCLOSURE_VERSION = "2026-12-14";
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -98,9 +119,35 @@ async function call(action, extra) {
   const r = await fetch(API, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(Object.assign({ action, id: ID, t: TOKEN, ip, ua, tz }, extra || {})), redirect: "follow" });
   if (!r.ok) throw new Error("The signing service didn't answer (" + r.status + "). Please try again.");
   const j = await r.json();
-  if (!j.ok) throw new Error(j.error || "Something went wrong.");
+  if (!j.ok) { const e = new Error(j.error || "Something went wrong."); e.said = true; throw e; }      // said: the service's own answer, not a bad connection
   return j;
 }
+/* The steps before signing are saved behind the scenes, in order, so nobody waits between them. Signing itself waits until
+   every one of them is saved. */
+const steps = { todo: [], run: null, at: "" };
+const wait = (ms) => new Promise(r => setTimeout(r, ms));
+function saveStep(action, body, at) { steps.todo.push({ action, body }); steps.at = at; runSteps().catch(() => {}); }
+function runSteps() {
+  if (!steps.run) steps.run = (async () => {
+    while (steps.todo.length) {
+      for (let k = 0; ; k++) {
+        try { await call(steps.todo[0].action, steps.todo[0].body); break; }
+        catch (e) { if (e.said || k >= 3) { if (e.said && steps.at && $(steps.at)) alertIn(steps.at, e.message); throw e; } await wait(1200 * (k + 1)); }
+      }
+      steps.todo.shift();
+    }
+  })().finally(() => { steps.run = null; });
+  return steps.run;
+}
+/* the PDFs come by themselves while the first steps are read */
+const files = {};
+const fileBytes = (key) => files[key] || (files[key] = (async () => { for (let k = 0; ; k++) { try { return b64bytes((await call("file", { key })).pdf); } catch (e) { if (e.said || k >= 3) { delete files[key]; throw e; } await wait(1000 * (k + 1)); } } })());
+const LOADING = '<div class="row" style="padding:26px"><span class="spin"></span><span class="muted">Opening it…</span></div>';
+async function showFile(key, holder) {
+  holder.innerHTML = LOADING;
+  try { await renderPdf(await fileBytes(key), holder); } catch (e) { holder.innerHTML = '<div class="note warn">' + esc(e.said ? e.message : "It couldn't be opened. Check your internet connection, then refresh this page.") + '</div>'; }
+}
+async function downloadFile(key, name, b) { b.disabled = true; try { download(await fileBytes(key), name); } catch (e) { b.insertAdjacentHTML("afterend", '<span class="muted">' + esc(e.message) + '</span>'); } b.disabled = false; }
 const b64bytes = (b64) => { const s = atob(b64); const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; };
 function fail(msg) { main.innerHTML = '<div class="card"><div class="note bad">' + esc(msg) + '</div><p class="muted">Questions? Call ' + esc((info && info.phone) || "208-288-1784") + " or reply to the email.</p></div>"; }
 function download(bytes, name) {
@@ -125,10 +172,19 @@ async function renderPdf(bytes, holder) {
 
 /* ---------------------------------------------------------------- views */
 const practiceBar = () => { if (info.practice && !$("#prac")) { const d = document.createElement("div"); d.id = "prac"; d.className = "note warn"; d.style.cssText = "max-width:828px;margin:18px auto -6px"; d.innerHTML = "<b>Practice.</b> This is what a customer sees. Nothing you sign here is real."; document.body.insertBefore(d, main); } };
+function payCard(p) {
+  if (!p) return "";
+  const b = (url, t) => url ? '<a class="btn btn-primary" style="text-decoration:none" target="_blank" rel="noopener" href="' + esc(url) + '">' + t + '</a>' : '<button class="btn btn-primary" disabled>' + t + '</button>';
+  return '<div class="card" id="pay"><h2 style="margin:0">' + (p.deposit ? "Your deposit is " + esc(p.deposit) : "Ready to pay?") + '</h2><p>You can pay it right now:</p>' +
+    '<div class="row">' + b(p.card, "Pay by card (Square)") + b(p.venmo, "Pay with Venmo") + '</div>' + (p.practice ? '<p class="muted">Practice: these two are switched off, so nothing gets paid.</p>' : "") +
+    '<p><b>Zelle:</b> send it to ' + esc(p.zelle) + ' in your bank\'s app.</p>' +
+    '<p class="muted">The same ways to pay are at the bottom of your contract. If you already paid, or you\'re paying by check, you don\'t need to do anything here.</p></div>';
+}
 function viewDone(signedAt) {
   main.innerHTML = '<h1>Your contract is signed</h1>' +
     '<div class="card"><div class="big-ok"><div class="tick">✓</div><div><b>Signed' + (signedAt ? " " + esc(niceDate(signedAt)) : "") + '.</b><p class="muted">A copy was emailed to ' + esc(info.customer_email) + '.</p></div></div>' +
     '<div class="row"><button class="btn btn-primary" id="dl">Download your signed copy</button></div></div>' +
+    payCard(info.pay) +
     '<div class="doc" id="doc"></div>';
   $("#dl").onclick = () => download(pdfBytes, info.doc_name + " (Signed).pdf");
   renderPdf(pdfBytes, $("#doc"));
@@ -192,14 +248,13 @@ function viewSign() {
   const k1 = $("#k1");
   $("#go1").onclick = async () => {
     if (!k1.checked) { alertIn("#c1", "Please tick the box to continue."); return; }
-    $("#go1").disabled = true;
-    try { await call("consent"); } catch (e) { $("#go1").disabled = false; alertIn("#c1", e.message); return; }
+    saveStep("consent", {}, "#c1");
     $("#go1").hidden = true; k1.disabled = true; info.consented = true;
     const old = $("#c1 .note.bad"); if (old) old.remove();
     if (!acked()) { $("#cd").hidden = false; $("#cd").scrollIntoView({ behavior: "smooth", block: "start" }); return; }
     showContract();
   };
-  const showContract = () => { $("#c2").hidden = false; if (!nextUp()) $("#c3").hidden = false; renderPdf(pdfBytes, $("#doc")); $("#c2").scrollIntoView({ behavior: "smooth", block: "start" }); };
+  const showContract = () => { $("#c2").hidden = false; if (!nextUp()) $("#c3").hidden = false; showFile("original", $("#doc")); $("#c2").scrollIntoView({ behavior: "smooth", block: "start" }); };
   // what's being signed, in words: it changes with a yes or a no
   const sayIt = () => {
     const w = signs(), g = $("#goes");
@@ -217,13 +272,12 @@ function viewSign() {
   if (info.consented && acked()) papers.forEach((x) => { if (x.done || papers.some(y => y.done) && x === nextUp()) { x.shown = true; $("#p-" + x.key).hidden = false; startPaper(x, goOn); } });
   if (hd && !hd.acknowledged) $("#god").onclick = async () => {
     if (!$("#kd").checked) { alertIn("#cd", "Please tick the box to confirm you read the disclosure."); return; }
-    $("#god").disabled = true;
-    try { await call("acknowledge"); } catch (e) { $("#god").disabled = false; alertIn("#cd", e.message); return; }
+    saveStep("acknowledge", {}, "#cd");
     hd.acknowledged = true; $("#god").hidden = true; $("#kd").disabled = true; const n = $("#cd .note.bad"); if (n) n.remove();
     showContract();
   };
-  if (info.consented) { k1.disabled = true; if (acked()) renderPdf(pdfBytes, $("#doc")); }
-  $("#dl0").onclick = () => download(pdfBytes, info.doc_name + ".pdf");
+  if (info.consented) { k1.disabled = true; if (acked()) showFile("original", $("#doc")); }
+  $("#dl0").onclick = () => downloadFile("original", info.doc_name + ".pdf", $("#dl0"));
   setupPad();
   $("#dec").onclick = viewDecline;
 }
@@ -244,9 +298,9 @@ function paperCard(x, n) {
     '<div class="row"><button type="button" class="btn btn-primary" data-pgo' + (x.done ? " hidden" : "") + '>Continue</button></div></section>';
 }
 function startPaper(x, goOn) {
-  const el = $("#p-" + x.key), bytes = b64bytes(x.pdf), go = $("[data-pgo]", el), det = $("details", el), spots = Array.from(el.querySelectorAll("[data-ini]")), sel = "#p-" + x.key, calm = () => { const n = $(sel + " .note.bad"); if (n) n.remove(); };
-  const show = () => { if (det.open && !det.dataset.on) { det.dataset.on = "1"; renderPdf(bytes, $("[data-pdoc]", el)); } }; det.addEventListener("toggle", show); show();
-  $("[data-pdl]", el).onclick = () => download(bytes, x.title + ".pdf");
+  const el = $("#p-" + x.key), go = $("[data-pgo]", el), det = $("details", el), spots = Array.from(el.querySelectorAll("[data-ini]")), sel = "#p-" + x.key, calm = () => { const n = $(sel + " .note.bad"); if (n) n.remove(); };
+  const show = () => { if (det.open && !det.dataset.on) { det.dataset.on = "1"; showFile(x.key, $("[data-pdoc]", el)); } }; det.addEventListener("toggle", show); show();
+  $("[data-pdl]", el).onclick = (e) => downloadFile(x.key, x.title + ".pdf", e.currentTarget);
   let placed = new Set();
   if (spots.length) {
     const it = $("[data-it]", el), p = inkPad($("[data-ip]", el), $(".pad .hint", el), () => { placed.clear(); paint(); });
@@ -258,13 +312,13 @@ function startPaper(x, goOn) {
   }
   const radios = Array.from(el.querySelectorAll('input[type=radio]'));
   // a yes or no can still be changed until it's signed
-  radios.forEach(r => r.addEventListener("change", async () => { calm(); if (!x.done) return; const was = x.answer, a = r.value; radios.forEach(q => { q.disabled = true; }); try { await call("paper", { key: x.key, answer: a }); x.answer = a; $("#k3").checked = false; $("#k3").dispatchEvent(new Event("change")); signLabel(); } catch (e) { radios.forEach(q => { q.checked = q.value === was; }); alertIn(sel, e.message); } radios.forEach(q => { q.disabled = false; }); }));
-  go.onclick = async () => {
+  radios.forEach(r => r.addEventListener("change", () => { calm(); if (!x.done) return; saveStep("paper", { key: x.key, answer: r.value }, sel); x.answer = r.value; $("#k3").checked = false; $("#k3").dispatchEvent(new Event("change")); signLabel(); }));
+  go.onclick = () => {
     const body = { key: x.key };
     if (spots.length) { const left = spots.filter(d => !placed.has(d.dataset.ini)); if (left.length) { alertIn(sel, "There " + (left.length === 1 ? "is 1 place" : "are " + left.length + " places") + " left to initial."); left[0].scrollIntoView({ behavior: "smooth", block: "center" }); return; } body.initialed = placed.size; body.initials = x.pad.png(); }
     if (x.choice) { const r = radios.find(q => q.checked); if (!r) { alertIn(sel, "Please choose yes or no."); return; } body.answer = r.value; }
     else { const k = $("[data-read]", el); if (!k.checked) { alertIn(sel, "Please tick the box to confirm you read it."); return; } body.read = true; }
-    go.disabled = true; try { await call("paper", body); } catch (e) { go.disabled = false; alertIn(sel, e.message); return; }
+    saveStep("paper", body, sel);
     calm(); x.done = true; x.answer = body.answer || ""; go.hidden = true; const k = $("[data-read]", el); if (k) k.disabled = true; if (spots.length) $(".inis", el).hidden = true; goOn();
   };
 }
@@ -331,12 +385,13 @@ function setupPad() {
   const png = () => inkPng(cv, ctx);
   $("#go3").onclick = async () => {
     const b = $("#go3"); b.disabled = true; b.innerHTML = '<span class="spin"></span> Signing…';
-    $("#err").innerHTML = '<div class="note warn" id="wait-note" role="status">This can take up to a minute. Please don\'t click Sign again, refresh, or close this page.</div>';
+    $("#err").innerHTML = '<div class="note warn" id="wait-note" role="status">Saving your signature. Please don\'t refresh or close this page.</div>';
     const stay = (e) => { e.preventDefault(); e.returnValue = ""; }; window.addEventListener("beforeunload", stay); $("#dec").hidden = true;
     try {
-      await call("sign", { name: $("#nm").value.trim(), signature: png(), method: mode, agree: true, can_open: $("#k2").checked });
+      await runSteps();                                                  // anything not saved yet goes first
+      const r = await call("sign", { quick: true, name: $("#nm").value.trim(), signature: png(), method: mode, agree: true, can_open: $("#k2").checked });
       window.removeEventListener("beforeunload", stay);
-      viewWaiting();
+      void r; viewWaiting(true);
     } catch (e) { window.removeEventListener("beforeunload", stay); $("#dec").hidden = false; b.innerHTML = ""; signLabel(); ready(); $("#err").innerHTML = '<div class="note bad">' + esc(e.message) + "</div>"; }
   };
 }
@@ -351,11 +406,12 @@ function viewDecline() {
     catch (e) { fail(e.message); }
   };
 }
-async function viewWaiting() {
+async function viewWaiting(justSigned) {
   main.innerHTML = '<h1>Thank you!</h1><div class="card"><div class="row"><span class="spin"></span><span><b>Signed.</b> Preparing your signed copy…</span></div>' +
-    '<p class="muted">This takes a moment. A copy is also being emailed to ' + esc(info.customer_email) + '. Your signature is already saved, so if you need to leave this page, the copy will still reach you by email.</p></div>';
+    '<p class="muted">This can take up to a minute. A copy is also being emailed to ' + esc(info.customer_email) + '. Your signature is already saved, so if you need to leave this page, the copy will still reach you by email.</p></div>';
+  if (justSigned) { try { await Promise.race([call("finish"), wait(70000)]); } catch (_) {} }      // puts the signed copy together
   for (let i = 0; i < 100; i++) {
-    await new Promise(r => setTimeout(r, i < 10 ? 2500 : 6000));
+    if (i || !justSigned) await wait(i < 10 ? 2500 : 6000);
     try {
       const s = await call("check");
       if (s.status === "completed") { const d = await call("download"); pdfBytes = b64bytes(d.pdf); return viewDone(""); }
@@ -367,8 +423,8 @@ async function viewWaiting() {
 /* ---------------------------------------------------------------- start */
 (async () => {
   if (!API || !/^[a-f0-9]{16,64}$/.test(ID) || !TOKEN) return fail("This signing link isn't complete. Open it again from the email.");
-  try { const r = await Promise.race([fetch("https://api.ipify.org?format=json"), new Promise((_, no) => setTimeout(() => no(), 2500))]); ip = (await r.json()).ip || ""; } catch (_) {}
-  try { info = await call("open"); }
+  const mine = fetch("https://api.ipify.org?format=json").then(r => r.json()).then(j => { ip = j.ip || ""; }).catch(() => {}); await Promise.race([mine, wait(600)]);
+  try { info = await call("open", { split: true }); }
   catch (e) { return fail(e.message); }
   $("#contact").textContent = "Office " + info.phone; practiceBar();
   pdfBytes = info.pdf ? b64bytes(info.pdf) : null;
@@ -377,6 +433,8 @@ async function viewWaiting() {
   if (info.status === "voided") return viewClosed("Masterpiece withdrew this contract, so it can't be signed. They may send you a new one.");
   if (info.status === "declined") return viewClosed("You chose not to sign this contract.");
   if (info.status === "expired") return viewClosed("This signing link has expired. Ask Masterpiece to send it again.");
+  if (info.pdf) { files.original = Promise.resolve(pdfBytes); (info.papers || []).forEach(x => { files[x.key] = Promise.resolve(b64bytes(x.pdf)); }); }      // an older service sends them along
+  else { fileBytes("original").catch(() => {}); (info.papers || []).forEach(x => fileBytes(x.key).catch(() => {})); }
   viewSign();
 })();
 }
