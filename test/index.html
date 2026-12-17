@@ -54,14 +54,14 @@ p { margin: 0; }
 }
 .bar-in { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-block: 12px; }
 .brand { display: flex; align-items: center; gap: 10px; background: none; border: none; padding: 0; color: inherit; cursor: pointer; font: inherit; }
-.logo { height: 48px; width: auto; display: block; }
+.logo { height: 60px; width: auto; display: block; }
 .brand-div { width: 1px; height: 28px; background: var(--line-strong); }
 .mark { width: 34px; height: 34px; border-radius: 9px; background: var(--accent); color: #fff; display: grid; place-items: center; font-weight: 700; font-size: 18px; flex: none; }
 .brand-name { font-weight: 700; font-size: 18px; color: var(--accent); letter-spacing: -0.01em; }
 .bar-right { display: flex; align-items: center; gap: 8px; }
 .engine { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
 .engine[hidden] { display: none; }
-@media (max-width: 560px) { #engine-text { display: none; } .brand-name { font-size: 16px; } .logo { height: 34px; } }
+@media (max-width: 560px) { #engine-text { display: none; } .brand-name { font-size: 16px; } .logo { height: 46px; } }
 .engine .spin { width: 14px; height: 14px; border-width: 2px; }
 .icon-btn { appearance: none; background: none; border: 1px solid transparent; border-radius: 8px; padding: 7px 10px; cursor: pointer; color: var(--muted); font: inherit; font-size: 14px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
 .icon-btn:hover { background: var(--subtle); color: var(--ink); }
@@ -302,7 +302,7 @@ dialog .row { justify-content: flex-end; margin-top: 6px; }
 <header class="bar">
   <div class="bar-in">
     <button class="brand" type="button" id="go-home" aria-label="Masterpiece Paperwork, all jobs">
-      <img class="logo" src="brand/masterpiece-logo.svg" alt="Masterpiece Construction Experts" width="120" height="41"><span class="brand-div" aria-hidden="true"></span><span class="brand-name">Paperwork</span><span style="margin-left:10px;background:#a3231b;color:#fff;font:700 12px/1 sans-serif;padding:5px 8px;border-radius:6px">TEST</span>
+      <img class="logo" src="brand/masterpiece-logo-full.svg" alt="Masterpiece Construction Experts, Windows &amp; Doors" width="152" height="52"><span class="brand-div" aria-hidden="true"></span><span class="brand-name">Paperwork</span><span style="margin-left:10px;background:#a3231b;color:#fff;font:700 12px/1 sans-serif;padding:5px 8px;border-radius:6px">TEST</span>
     </button>
     <div class="bar-right">
       <span class="engine" id="engine" role="status" aria-live="polite"><span class="spin"></span><span id="engine-text">Getting ready…</span></span>
@@ -323,7 +323,7 @@ dialog .row { justify-content: flex-end; margin-top: 6px; }
 (() => {
 "use strict";
 /* ================================================================ basics */
-const APP_VERSION = "1.5.1";
+const APP_VERSION = "1.5.2";
 /* The same program as a practice page (the masterpiece-sign site, /practice/): one made-up customer, open on the sales
    contract. It only knows the practice key from its link, and keeps its files apart from everything else. */
 const PRACTICE = /\/practice\/(index\.html)?$/.test(location.pathname);

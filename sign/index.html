@@ -17,7 +17,7 @@ html { -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 var(--font); -webkit-font-smoothing: antialiased; min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; }
 header { background: #fff; border-bottom: 1px solid var(--line); padding: 12px max(16px, env(safe-area-inset-left)); padding-top: max(12px, env(safe-area-inset-top)); }
 header .in { max-width: 860px; margin: 0 auto; display: flex; align-items: center; gap: 12px; }
-header img { height: 40px; width: auto; }
+header img { height: 64px; width: auto; flex: none; } @media (max-width: 520px) { header img { height: 54px; } }
 header .co { font-weight: 600; color: var(--muted); font-size: 14px; line-height: 1.25; }
 main { width: 100%; max-width: 860px; margin: 0 auto; padding: 22px 16px 60px; display: grid; gap: 18px; align-content: start; flex: 1 0 auto; }
 h1 { font-size: clamp(24px, 5vw, 32px); line-height: 1.15; margin: 0; letter-spacing: -0.01em; text-wrap: balance; }
@@ -83,7 +83,7 @@ input[type=text], textarea { font: 16px var(--font); padding: 12px; border: 1px 
 </style>
 </head>
 <body>
-<header><div class="in"><img src="../brand/masterpiece-logo.svg" alt="Masterpiece Construction Experts"><div class="co">Masterpiece Construction Experts<br><span id="contact"></span></div></div></header>
+<header><div class="in"><img src="../brand/masterpiece-logo-full.svg" alt="Masterpiece Construction Experts, Windows &amp; Doors" width="187" height="64"><div class="co">Masterpiece Construction Experts<br><span id="contact"></span></div></div></header>
 <main id="main">
   <div class="card"><div class="row"><span class="spin"></span><span>Opening your contract…</span></div></div>
 </main>
