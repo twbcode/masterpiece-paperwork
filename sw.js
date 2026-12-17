@@ -1,6 +1,6 @@
 // Offline support: keeps a copy of the program so it opens without internet.
 // A new version (new cache name) replaces the old copy the next time the program is opened online.
-const VERSION = "1.6.0";
+const VERSION = "1.6.1";
 const CACHE = "mpc-paperwork-" + VERSION;
 const FILES = [
  "./",
