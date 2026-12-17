@@ -323,11 +323,13 @@ dialog .row { justify-content: flex-end; margin-top: 6px; }
 (() => {
 "use strict";
 /* ================================================================ basics */
-const APP_VERSION = "1.5.2";
+const APP_VERSION = "1.5.3";
 /* The same program as a practice page (the masterpiece-sign site, /practice/): one made-up customer, open on the sales
    contract. It only knows the practice key from its link, and keeps its files apart from everything else. */
 const PRACTICE = /\/practice\/(index\.html)?$/.test(location.pathname);
 const PRACTICE_AT = "https://sign.masterpiececonstructionexperts.com/practice/";
+/* The company's signing service. Not a secret (it's in every signing link): it does nothing without the key, and the key only comes with a code from the office's inbox. */
+const SIGN_SERVICE = location.hostname === "127.0.0.1" ? location.origin + "/exec" : "https://script.google.com/macros/s/AKfycbxxvT_eCvQ9VSKB5RtdQ6ITkZVR9oKNVZFwX8d5yFqdzsetj6WBtqipd3fOYtjDCIZT/exec";
 const ROOT_NAME = PRACTICE ? "Masterpiece practice" : "Masterpiece Paperwork TEST";
 const JOB_FILE = "job details.json";
 const OLDER = "Older versions";
@@ -794,6 +796,49 @@ async function esignCall(action, extra) {
   if (!j.ok) throw new Error(j.error || "The signing service said no.");
   return j;
 }
+const bytesOf = (b64) => { const b = atob(b64), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; };
+/* "Turn on e-sign": the signing service emails a code to the company's own inbox. Typed in here, it brings the key, the
+   papers and the name, saved in the paperwork folder, so every computer that uses the folder has them. Once, for the office. */
+const turnOnButton = (cls) => '<button class="btn ' + cls + '" type="button" data-turnon>Turn on e-sign</button>';
+const turnOnWire = () => $$("[data-turnon]").forEach(b => { b.onclick = () => turnOnEsign(); });
+async function serviceCall(body) {
+  let r; try { r = await fetch(SIGN_SERVICE, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(body), redirect: "follow" }); }
+  catch (_) { throw new Error("The signing service couldn't be reached. Check the internet connection, then try again."); }
+  let j = null; try { j = await r.json(); } catch (_) {}
+  if (!j) throw new Error("The signing service didn't answer properly. Wait a minute, then try again.");
+  if (!j.ok) throw new Error(/unknown request|isn't valid/i.test(j.error || "") ? "The signing service is an older version that can't do this yet." : j.error || "The signing service said no.");
+  return j;
+}
+async function turnOnEsign() {
+  await sharedSettings(); if (esignOn()) { render(); return; }      // another computer did it already
+  let sent; try { busy("Sending a code to the office email…"); sent = await serviceCall({ action: "turn_on_ask" }); unbusy(); } catch (e) { unbusy(); return showError(e, "E-sign isn't on yet"); }
+  const got = await new Promise((resolve) => {
+    $("#dlg-body").innerHTML = '<h3>Type the code</h3><p>We sent a 6-digit code to <b style="overflow-wrap:anywhere">' + esc(sent.to) + '</b>. It can take a minute. If it isn\'t in the inbox, look in Spam.</p>' +
+      '<form id="to-form" style="display:grid;gap:14px"><div class="field"><label for="to-code">6-digit code</label><input type="text" id="to-code" inputmode="numeric" autocomplete="one-time-code" maxlength="9" style="font-size:24px;letter-spacing:6px;max-width:220px"></div>' +
+      '<div id="to-msg" aria-live="polite"></div><div class="row" style="flex-wrap:wrap"><button type="button" class="btn btn-secondary" id="to-no">Cancel</button><button type="submit" class="btn btn-primary" id="to-go">Turn it on</button><button type="button" class="btn btn-text" id="to-new">Send a new code</button></div></form>';
+    const msg = (kind, t) => { $("#to-msg").innerHTML = t ? '<div class="note ' + kind + '">' + esc(t) + '</div>' : ""; }, lock = (on, t) => { ["#to-go", "#to-new", "#to-no"].forEach(x => { $(x).disabled = on; }); $("#to-go").textContent = on && t ? t : "Turn it on"; };
+    const done = (x) => { dlg.removeEventListener("cancel", onCancel); if (dlg.open) dlg.close(); resolve(x); }, onCancel = (e) => { e.preventDefault(); if (!$("#to-no").disabled) done(null); };
+    dlg.addEventListener("cancel", onCancel); $("#to-no").onclick = () => done(null);
+    $("#to-new").onclick = async () => { lock(true); msg("", ""); try { sent = await serviceCall({ action: "turn_on_ask" }); msg("ok", "Sent. Use the newest email."); $("#to-code").value = ""; } catch (e) { msg("bad", e.message); } lock(false); $("#to-code").focus(); };
+    $("#to-form").onsubmit = async (ev) => {
+      ev.preventDefault(); const code = $("#to-code").value.replace(/\D/g, ""); if (code.length !== 6) { msg("bad", "The code has 6 numbers."); return; }
+      lock(true, "Turning it on…"); msg("", "");
+      try {
+        const r = await serviceCall({ action: "turn_on_go", id: sent.id, code });
+        const forms = await Store.root.getDirectoryHandle(FORMS_DIR, { create: true });
+        for (const p of r.papers || []) if (PAPERS[p.kind] && !(await paperFile(p.kind))) await writeBytes(forms, PAPERS[p.kind].file, bytesOf(p.pdf));      // one the office added itself stays
+        await saveShared({ esign_url: SIGN_SERVICE, esign_key: r.key, esign_account: r.account || "", esign_disclosure_signer: SHARED.esign_disclosure_signer || r.signer });
+        await esignCall("ping"); done(r);
+      } catch (e) { lock(false); msg("bad", e.message); $("#to-code").select(); }
+    };
+    if (!dlg.open) dlg.showModal(); $("#to-code").focus();
+  });
+  if (!got) return;
+  const missing = []; for (const k of Object.keys(PAPERS)) if (!(await paperFile(k))) missing.push(PAPERS[k].title);
+  render();
+  await ask({ title: "E-sign is on", html: '<p>Every sales contract now has a <b>Send for signature</b> button. The email to the customer comes from <b>' + esc(SHARED.esign_account) + '</b>.</p><p class="muted">' +
+    (missing.length ? "Still to add in Settings, under E-signatures: " + esc(missing.join(" and ")) + "." : "The " + esc(Object.keys(PAPERS).map(k => PAPERS[k].title).join(" and the ")) + " go with it.") + " " + esc(SHARED.esign_disclosure_signer) + ' signs the homeowner disclosure. The other computers that use this folder get it the next time they open the program.</p>', buttons: [{ label: "OK", value: true, kind: "btn-primary" }] });
+}
 const signedFileName = (d) => d.file.replace(/\.pdf$/i, "") + " (Signed).pdf";
 const esignWaiting = (es) => !!es && (es.status === "sent" || es.status === "viewed" || es.status === "signed");
 /* the contract is about to change: a waiting request would be for the old one, so it's cancelled */
@@ -871,7 +916,7 @@ async function makePractice(job) {
 /* email the final invoice to the customer from the company account (same Google service as e-signatures) */
 async function emailInvoice(job) {
   await sharedSettings();
-  if (!esignOn()) { const go2 = await ask({ title: "Email isn't set up", text: "Emails go out through the e-signature service. Add its link and key in Settings first.", buttons: [{ label: "Not now", value: false }, { label: "Open Settings", value: true, kind: "btn-primary" }] }); if (go2) go("settings"); return; }
+  if (!esignOn()) { const go2 = await ask({ title: "Email isn't set up", text: "Emails go out through the same service as e-sign. Turn on e-sign first. It takes a minute, once.", buttons: [{ label: "Not now", value: false }, { label: "Turn on e-sign", value: true, kind: "btn-primary" }] }); if (go2) turnOnEsign(); return; }
   const d = job.invoice;
   const v = await new Promise((resolve) => {
     $("#dlg-body").innerHTML = '<h3>Email the final invoice</h3><p class="muted">' + esc(job.name) + ' gets an email from ' + esc(SHARED.esign_account || "the company email") + ' with the final invoice attached.</p>' +
@@ -937,7 +982,7 @@ async function esignRefreshNow(jobs) {
 async function esignPanel(job, slot) {
   const d = job.contract, es = d.esign;
   await sharedSettings();
-  if (!esignOn() && !es) { slot.innerHTML = '<p class="hint">To send contracts for e-signature, set it up in <button class="btn btn-text" type="button" id="es-set" style="padding:0">Settings</button>.</p>'; $("#es-set").onclick = () => go("settings"); return; }
+  if (!esignOn() && !es) { if (inArtifact) return; slot.innerHTML = '<p class="hint">To send this contract for the customer to sign online, turn on e-sign first. It takes a minute, once.</p><div style="height:10px"></div>' + turnOnButton("btn-secondary btn-block"); turnOnWire(); return; }
   if (!es || es.status === "voided") {
     slot.innerHTML = '<button class="btn ' + (PRACTICE ? "btn-primary btn-lg" : "btn-secondary") + ' btn-block" type="button" id="es-send" data-needs-engine>Send for signature</button>';
     $("#es-send").onclick = () => esignSend(job); refreshReadyBits(); return;
@@ -1200,7 +1245,7 @@ function refreshReadyBits() {
 }
 function setFoot() {
   $("#foot").textContent = Store.mode === "folder"
-    ? "Saved in your " + (Store.root ? Store.root.name : ROOT_NAME) + " folder · Nothing is uploaded · Version " + APP_VERSION
+    ? "Saved in your " + (Store.root ? Store.root.name : ROOT_NAME) + " folder · Version " + APP_VERSION
     : Store.mode === "browser" ? "Preview · Files are kept in this browser only · Version " + APP_VERSION : "Version " + APP_VERSION;
 }
 function go(name, opts) { current = Object.assign({ name }, opts || {}); render(); window.scrollTo(0, 0); }
@@ -1287,7 +1332,11 @@ function viewHome() {
     '<div class="page-head"><h2>Jobs</h2><div class="row">' +
     (JOBS.length ? '<div class="search">' + SEARCH_ICO + '<input type="search" id="q" placeholder="Search jobs" aria-label="Search jobs" value="' + esc(current.q || "") + '"></div>' : "") +
     '<button class="btn btn-secondary btn-lg" type="button" id="bulk">' + STACK + 'Bulk upload</button>' +
-    '<button class="btn btn-primary btn-lg" type="button" id="new">+ New job</button></div></div><div id="list" style="display:grid;gap:22px"></div>';
+    '<button class="btn btn-primary btn-lg" type="button" id="new">+ New job</button></div></div><div id="turnon"></div><div id="list" style="display:grid;gap:22px"></div>';
+  if (!PRACTICE && !inArtifact) sharedSettings().then(() => {
+    const t = $("#turnon"); if (!t || esignOn()) return;
+    t.innerHTML = '<div class="card" style="display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between;margin-bottom:22px"><div style="flex:1 1 320px"><h3>E-sign is ready</h3><p class="muted">Customers can sign their sales contract on a phone or computer. The email comes from your own address. Turning it on takes a minute, once.</p></div>' + turnOnButton("btn-primary btn-lg") + '</div>'; turnOnWire();
+  });
   $("#new").addEventListener("click", () => go("newjob"));
   $("#bulk").addEventListener("click", () => go("bulk"));
   if ($("#q")) $("#q").addEventListener("input", (e) => { current.q = e.target.value; drawList(); });
@@ -2450,11 +2499,13 @@ async function viewSettings() {
     '<div class="card"><div class="card-head"><h3>Blank forms</h3><p class="muted">The empty forms the documents are typed onto. Replace one when the company updates it. Documents already made don\'t change.</p></div><div class="settings-list">' + rows.join("") + '</div><div id="form-msg"></div></div>' +
     '<div class="card"><div class="card-head"><h3>E-signatures</h3><p class="muted">Send sales contracts for the customer to sign online. The email comes from the company\'s own Google email account, and the signed copy is saved to the job. Every computer that uses this paperwork folder gets these settings.</p></div>' +
       (SHARED.esign_account ? '<div class="note ok"><span>Connected. Emails go out from <b>' + esc(SHARED.esign_account) + '</b>.</span></div>' : "") +
+      (esignOn() || inArtifact ? "" : '<div class="row">' + turnOnButton("btn-primary") + '</div><p class="hint">A 6-digit code goes to the company\'s own inbox. Type it in, and everything below fills itself in.</p>') +
+      '<details id="es-hand"' + (esignOn() || inArtifact ? " open" : "") + '><summary style="cursor:pointer;font-weight:600;padding:6px 0">' + (esignOn() || inArtifact ? "Connection" : "Or set it up by hand") + '</summary><div style="display:grid;gap:16px;padding-top:10px">' +
       '<div class="field"><label for="es-url">Signing service link</label><input type="url" id="es-url" autocomplete="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec" value="' + esc(SHARED.esign_url || "") + '"></div>' +
       '<div class="field"><label for="es-key">Signing key</label><input type="password" id="es-key" autocomplete="off" spellcheck="false" value="' + esc(SHARED.esign_key || "") + '"></div>' +
       '<div class="field"><label for="es-who">Who signs the Idaho homeowner disclosure for Masterpiece</label><input type="text" id="es-who" autocomplete="off" placeholder="Full name, for example the owner" value="' + esc(SHARED.esign_disclosure_signer || "") + '">' +
         '<span class="hint">Idaho Code § 45-525: before a contract over $2,000 for work on a home, the customer gets a disclosure signed by the contractor and acknowledges it. It\'s added to every contract sent for signature.</span></div>' +
-      '<div class="row"><button class="btn btn-secondary" type="button" id="es-save">Save and test</button>' + (SHARED.esign_url ? '<button class="btn btn-text btn-danger" type="button" id="es-off">Turn off</button>' : "") + '</div><div id="es-msg" aria-live="polite"></div>' +
+      '<div class="row"><button class="btn btn-secondary" type="button" id="es-save">Save and test</button>' + (SHARED.esign_url ? '<button class="btn btn-text btn-danger" type="button" id="es-off">Turn off</button>' : "") + '</div><div id="es-msg" aria-live="polite"></div></div></details>' +
       '<div class="field"><b>Papers that go with every contract</b><span class="hint">Add each one once, as a PDF with nothing filled in. The customer gets them together with the contract and signs once.</span></div><div class="settings-list">' + papers.join("") + '</div><div id="pap-msg" aria-live="polite"></div></div>' +
     '<div class="card"><div class="card-head"><h3>Handwriting reader</h3>' +
     (inArtifact ? '<p class="muted">In this preview, Read the handwriting uses your own Claude account. In the installed program it uses the reader key added here.</p></div>'
@@ -2468,6 +2519,7 @@ async function viewSettings() {
     try { busy("Adding the " + PAPERS[k].title + "…"); const found = await savePaper(k, f); unbusy(); await viewSettings(); $("#pap-msg").innerHTML = '<div class="note ok">Added. Found on it: ' + esc(found) + '.</div>'; }
     catch (e) { unbusy(); $("#pap-msg").innerHTML = '<div class="note bad">' + esc(e.message) + '</div>'; }
   }));
+  turnOnWire();
   $("#es-save").addEventListener("click", async () => {
     const url = $("#es-url").value.trim(), key = $("#es-key").value.trim(), who = $("#es-who").value.trim().replace(/\s+/g, " ");
     if (who.length < 3) { $("#es-msg").innerHTML = '<div class="note bad">Type the name of the person who signs the homeowner disclosure for Masterpiece.</div>'; return; }

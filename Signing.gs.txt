@@ -16,14 +16,18 @@
  * Setup (once): paste this whole file into a new Apps Script project, run setup(), allow access,
  * then Deploy > New deployment > Web app (Execute as: Me, Who has access: Anyone). The log from
  * setup() shows the signing key to put in the paperwork program's Settings with the web app URL.
+ *
+ * Or without the key: the office clicks "Turn on e-sign" in the program and types the code that this
+ * script emails to the company's own address. It uses the papers and the name of the last practice link.
  */
-var VERSION = 4;          // 2: papers that go with the contract (the program checks this before it sends any). 3: faster, ways to pay. 4: the office copy comes from no-reply
+var VERSION = 5;          // 2: papers that go with the contract (the program checks this before it sends any). 3: faster, ways to pay. 4: the office copy comes from no-reply. 5: "Turn on e-sign" with a code
 var CONFIG = {
   company: "Masterpiece Construction Experts",
   phone: "208-288-1784",
   folderName: "Masterpiece e-signatures",
   signPage: "https://sign.masterpiececonstructionexperts.com/",      // the company's own address (the masterpiece-sign site)
   practicePerDay: 25,
+  turnOnUntil: "2027-01-31",        // "Turn on e-sign" in the paperwork program works until then (openTurnOn() opens it again)
   // the same three ways to pay as the codes at the bottom of the sales contract
   pay: { card: "https://checkout.square.site/merchant/ML9HVHFH1H8GA/checkout/G7QNAC6PN4X6D3JNPHWDZDF2",
     venmo: "https://www.paypal.com/qrcodes/venmocs/ad306aa5-4ea1-4022-8dfd-c6f5a0bd7b6e?created=1718381611", zelle: "208-866-6211" },
@@ -149,6 +153,12 @@ function whoGotWhat() {
   });
 }
 
+/* Run this one in the editor to let the office use "Turn on e-sign" again, for two weeks. */
+function openTurnOn() {
+  P.props().setProperty("TURN_ON", JSON.stringify({ until: new Date(Date.now() + 14 * 864e5).toISOString(), asks: [], used: [], wrong: 0 }));
+  Logger.log("Turn on e-sign works again for two weeks.");
+}
+
 /* ================================================================ web app */
 function doGet() {
   return ContentService.createTextOutput("Masterpiece e-signature service is running.");
@@ -162,6 +172,7 @@ function doPost(e) {
 
 function handle(req) {
   var a = req.action;
+  if (a === "turn_on_ask" || a === "turn_on_go") { var l = P.lock(); try { return a === "turn_on_ask" ? turnOnAsk() : turnOnGo(req); } finally { l.releaseLock(); } }
   if (a === "ping" || a === "create" || a === "status" || a === "signed_pdf" || a === "resend" || a === "void" || a === "email_doc" || a === "practice_kit" || a === "practice_save" || a === "practice_off") {
     var key = P.props().getProperty("OFFICE_KEY"), pk = P.props().getProperty("PRACTICE_KEY");
     if (pk && req.key === pk) return practice(a, req);
@@ -219,6 +230,48 @@ function practice(a, req) {
   if (a === "resend") return resend(req.id);
   if (a === "void") return voidEnvelope(req.id, req.reason);
   return { ok: false, error: "That doesn't work in practice." };
+}
+/* ================================================================ "Turn on e-sign"
+   The office clicks it in the paperwork program and types the 6-digit code that goes to the company's own inbox. Whoever
+   can read that inbox is the office, so the program then gets the key, the papers and the name by itself. Anybody can open
+   the program's web page, so: a code works for 15 minutes and 5 tries, there are a few codes a day, 30 wrong codes in all
+   shut it, and so do 5 times used or the end date. */
+var TURN_ON = { minutes: 15, tries: 5, perDay: 8, wrong: 30, uses: 5 };
+function turnOnState() {
+  var d = JSON.parse(P.props().getProperty("TURN_ON") || "null") || { until: CONFIG.turnOnUntil, asks: [], used: [], wrong: 0 };
+  d.open = Date.now() < Date.parse(d.until) && d.used.length < TURN_ON.uses && d.wrong < TURN_ON.wrong; return d;
+}
+function turnOnSave(d) { P.props().setProperty("TURN_ON", JSON.stringify({ until: d.until, asks: d.asks, used: d.used, wrong: d.wrong, day: d.day, sent: d.sent })); }
+var TURN_ON_SHUT = "Turning on e-sign with a code is closed right now. Whoever looks after this program can open it again.";
+function turnOnKit() {
+  var b = P.readFile("practice", "kit.json"), k = b ? JSON.parse(P.decode(b)) : null;
+  return k && k.signer && (k.papers || []).length ? k : null;
+}
+function turnOnAsk() {
+  var d = turnOnState(), now = Date.now(), day = P.now().slice(0, 10), last = d.asks[d.asks.length - 1];
+  if (!d.open) return { ok: false, error: TURN_ON_SHUT };
+  if (!P.props().getProperty("OFFICE_KEY") || !P.me() || !turnOnKit()) return { ok: false, error: "The signing service isn't ready for this yet." };
+  if (last && now - last.at < 30000) return { ok: false, error: "A code was just sent. Look in the inbox first, or wait half a minute and try again." };
+  if (d.day !== day) { d.day = day; d.sent = 0; }
+  if (d.sent >= TURN_ON.perDay) return { ok: false, error: "That's enough codes for today. Try again tomorrow." };
+  var code = ("00000" + (parseInt(P.random().slice(0, 12), 16) % 1000000)).slice(-6), id = P.random().slice(0, 32);
+  P.sendMail({ to: P.me(), office: true, subject: code + " is the code to turn on e-sign",
+    html: '<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#1b2422;max-width:560px"><p>Type this code in the Masterpiece paperwork program to turn on e-sign:</p>' +
+      '<p style="font-size:32px;font-weight:bold;letter-spacing:6px;margin:14px 0">' + code + "</p><p>It works for " + TURN_ON.minutes + " minutes.</p>" +
+      '<p style="color:#55625e;font-size:13px">Only type it in the paperwork program. Don\'t read it out or send it to anybody. If nobody at the office clicked "Turn on e-sign", ignore this email: nothing happens without the code.</p></div>',
+    text: "Type this code in the Masterpiece paperwork program to turn on e-sign: " + code + "\n\nIt works for " + TURN_ON.minutes + " minutes.\n\nOnly type it in the paperwork program. Don't read it out or send it to anybody. If nobody at the office clicked \"Turn on e-sign\", ignore this email: nothing happens without the code." });
+  d.sent++; d.asks = d.asks.slice(-2).concat([{ id: id, h: P.sha256(P.encode(id + ":" + code)), at: now, tries: 0 }]); turnOnSave(d);
+  return { ok: true, id: id, to: P.me(), minutes: TURN_ON.minutes };
+}
+function turnOnGo(req) {
+  var d = turnOnState(), x = d.asks.filter(function (q) { return q.id === String(req.id || ""); })[0], code = String(req.code || "").replace(/\D/g, "");
+  if (!d.open) return { ok: false, error: TURN_ON_SHUT };
+  if (!x || Date.now() - x.at > TURN_ON.minutes * 6e4) return { ok: false, old: true, error: "That code doesn't work any more. Send a new one." };
+  if (x.tries >= TURN_ON.tries) return { ok: false, old: true, error: "Too many tries with that code. Send a new one." };
+  if (P.sha256(P.encode(x.id + ":" + code)) !== x.h) { x.tries++; d.wrong++; turnOnSave(d); return { ok: false, error: "That's not the code. Check the newest email and try again." }; }
+  var k = turnOnKit(), key = P.props().getProperty("OFFICE_KEY"); if (!k || !key) return { ok: false, error: "The signing service isn't ready for this yet." };
+  d.asks = []; d.used.push(P.now()); turnOnSave(d);
+  return { ok: true, key: key, account: P.me(), signer: k.signer, version: VERSION, papers: k.papers.map(function (q) { return { kind: q.kind, title: q.title, pdf: q.pdf }; }) };
 }
 function isPractice(id) { var env = load(id); return !!(env && env.practice); }
 var PRACTICE_LINE = "This is practice, with a made-up customer. It's what a customer gets, and nothing here is a real contract.";
