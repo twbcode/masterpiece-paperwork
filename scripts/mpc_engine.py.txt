@@ -149,6 +149,7 @@ PAY_URL = "https://checkout.square.site/merchant/ML9HVHFH1H8GA/checkout/G7QNAC6P
 VENMO_URL = "https://www.paypal.com/qrcodes/venmocs/ad306aa5-4ea1-4022-8dfd-c6f5a0bd7b6e?created=1718381611"
 ZELLE_URL = "https://enroll.zellepay.com/qr-codes?data=eyJ0b2tlbiI6IjIwODg2NjYyMTEiLCJuYW1lIjoiVE9SSSBSVVVEIiwiYWN0aW9uIjoiUGF5bWVudCJ9"
 CARLITO = "/usr/share/fonts/truetype/crosextra/Carlito-Regular.ttf"
+VENMO_NOTE = ("Scan to pay with Venmo", "(camera, scanner or Venmo app)")
 ZELLE_NOTE = ("Scan inside your bank's Zelle", "(not with the phone camera)")
 
 # Chrome-style dinosaur drawn in the middle of the code (20 x 22 pixels).
@@ -188,7 +189,7 @@ def add_pay_qr(path, have_square=False):
                     if ch == "#":
                         c.rect(dx + k * px, dy + (21 - r) * px, px * 1.02, px * 1.02, stroke=0, fill=1)
         c.setFillColorRGB(0.2, 0.2, 0.2)
-        if isinstance(label, tuple):                              # Zelle: must be scanned inside the bank app
+        if isinstance(label, tuple):                              # a second line: how to scan it
             if have_square:
                 lx = x + size + 6; c.setFont("Carlito-Bold", 9); c.drawString(lx, y + size / 2 + 2, label[0])
                 c.setFont("Carlito", 9); c.drawString(lx, y + size / 2 - 9, label[1])
@@ -200,11 +201,15 @@ def add_pay_qr(path, have_square=False):
         c.drawCentredString(cx, y - 12, label)
     # Square stays in the middle, exactly where it was first added; Venmo on the left, Zelle on the right.
     if not have_square:                                          # contracts from before Venmo/Zelle already have it
-        code(PAY_URL, W / 2, "Scan to pay with Square", "H", True)
-    code(VENMO_URL, W / 2 - 130, "Scan to pay with Venmo", "M", False)
+        code(PAY_URL, W / 2, ("Scan to pay with Square", "(camera or scanner)"), "H", True)
+    code(VENMO_URL, W / 2 - 130, "Scan to pay with Venmo" if have_square else VENMO_NOTE, "M", False)
     code(ZELLE_URL, W / 2 + 130, ZELLE_NOTE, "M", False)
     c.save()
     pg.merge_page(PdfReader(io.BytesIO(buf.getvalue())).pages[0])
+    # reading it on the phone you'd scan with: the Square and Venmo codes open when they're tapped
+    from pypdf.annotations import Link
+    for url, cx in ((None if have_square else PAY_URL, W / 2), (VENMO_URL, W / 2 - 130)):
+        if url: w.add_annotation(len(w.pages) - 1, Link(rect=(cx - size / 2, y, cx + size / 2, y + size), url=url))
     with open(path, "wb") as fh: w.write(fh)
 
 
@@ -371,3 +376,114 @@ def _amounts(ws, P, kind):
                 "received_amount": rec or _money_after(ws, ["Deposit", "Received"], P, 0.5),
                 "balance_due": _money_after(ws, ["Balance", "Due"], P, 0.5)}
     return {}
+
+
+def sign_fields(path):
+    """Where the customer signs a sales contract: the "X____ Customer" line and the "Date____"
+    line under it, on the last page. PDF coordinates (from the bottom left), for e-signing."""
+    import pdfplumber, re
+    out = {"pages": 0, "fields": []}
+    try:
+        with pdfplumber.open(path) as pdf:
+            out["pages"] = len(pdf.pages)
+            pi = len(pdf.pages) - 1
+            P = pdf.pages[pi]; H = float(P.height)
+            ws = P.extract_words(keep_blank_chars=False, x_tolerance=1.5)
+            sig = None
+            for i, w in enumerate(ws):
+                if re.match(r"^X_{4,}", w["text"]):
+                    nxt = [v for v in ws if abs(v["top"] - w["top"]) < 3 and v["x0"] > w["x1"] - 1 and v["x0"] < w["x1"] + 20]
+                    if any(v["text"].startswith("Customer") for v in nxt):
+                        sig = w; break
+            if sig is None:
+                raise ValueError("no customer signature line")
+            xs = [c for c in P.chars if c["text"] == "X" and abs(c["top"] - sig["top"]) < 3 and sig["x0"] - 1 <= c["x0"] <= sig["x0"] + 2]
+            x0 = (xs[0]["x1"] if xs else sig["x0"] + 7) + 1
+            above = [c["bottom"] for c in P.chars if c["bottom"] < sig["top"] - 1 and c["x1"] > x0 and c["x0"] < sig["x1"] and c["text"].strip()]
+            room = (sig["bottom"] - 2.0) - (max(above) if above else sig["top"] - 40)       # free space above the line
+            out["fields"].append({"type": "signature", "page": pi, "x0": round(x0, 2), "x1": round(sig["x1"], 2),
+                                  "y": round(H - sig["bottom"] + 2.0, 2), "top": round(H - sig["top"], 2), "room": round(room, 2)})
+            dt = [w for w in ws if w["text"].startswith("Date_") and 0 < w["top"] - sig["top"] < 40]
+            if dt:
+                d = dt[0]
+                us = [c for c in P.chars if c["text"] == "_" and abs(c["top"] - d["top"]) < 3 and d["x0"] <= c["x0"] <= d["x1"]]
+                dx0 = min(c["x0"] for c in us) if us else d["x0"] + 25
+                out["fields"].append({"type": "date", "page": pi, "x0": round(dx0 + 2, 2), "x1": round(d["x1"], 2),
+                                      "y": round(H - d["bottom"] + 2.0, 2), "top": round(H - d["top"], 2)})
+    except Exception as e:
+        out["error"] = str(e)
+    return json.dumps(out)
+
+def form_fields(path):
+    """Where a customer fills in one of the company's own papers (the Procedure Sheet, the Picture and Video
+    Consent Form): "____ Initial", "Signature: ____", "Printed Name: ____", "Date: ____", and a drawn line with
+    "Customer Signature" or "Date" under it. Each initial also carries the words it belongs to, so a customer
+    can read them on a phone. PDF coordinates (from the bottom left), like sign_fields."""
+    import pdfplumber, re
+    out = {"pages": 0, "fields": [], "text": []}
+    try:
+        with pdfplumber.open(path) as pdf:
+            out["pages"] = len(pdf.pages)
+            for pi, P in enumerate(pdf.pages):
+                H = float(P.height)
+                ws = P.extract_words(keep_blank_chars=False, x_tolerance=1.5)
+                # the lines to write on: runs of underscores, and thin drawn lines
+                runs = []
+                for c in sorted((c for c in P.chars if c["text"] == "_"), key=lambda c: (round(c["top"]), c["x0"])):
+                    r = runs[-1] if runs else None
+                    if r and abs(r["top"] - c["top"]) < 2 and c["x0"] - r["x1"] < 2: r["x1"] = c["x1"]
+                    else: runs.append({"x0": c["x0"], "x1": c["x1"], "top": c["top"], "bottom": c["bottom"], "kind": "run"})
+                for r in list(P.rects) + list(P.lines):
+                    if r["x1"] - r["x0"] > 30 and abs(r["bottom"] - r["top"]) < 2:
+                        runs.append({"x0": r["x0"], "x1": r["x1"], "top": r["top"], "bottom": r["bottom"], "kind": "rule"})
+                def word_at(test): return " ".join(w["text"].strip("_") for w in sorted((w for w in ws if test(w)), key=lambda w: (round(w["top"]), w["x0"])))
+                found = []
+                for r in runs:
+                    if r["x1"] - r["x0"] < 25: continue
+                    t = ""
+                    if r["kind"] == "run":
+                        same = lambda w: abs(w["bottom"] - r["bottom"]) < 4
+                        # the label can be glued to the line ("____Initial"), so it's looked up letter by letter
+                        right = "".join(c["text"] for c in P.chars if abs(c["bottom"] - r["bottom"]) < 4 and r["x1"] - 1 <= c["x0"] < r["x1"] + 45 and c["text"] != "_").strip()
+                        left = word_at(lambda w: same(w) and w["x1"] <= r["x0"] + 2 and w["x1"] > r["x0"] - 90 and "_" not in w["text"])
+                        if re.match(r"initial", right, re.I): t = "initial"
+                        elif re.search(r"name\s*:?$", left, re.I): t = "name"
+                        elif re.search(r"signature\s*:?$", left, re.I): t = "signature"
+                        elif re.search(r"date\s*:?$", left, re.I): t = "date"
+                        y = H - r["bottom"] + 2.0
+                    else:
+                        under = word_at(lambda w: 2 < w["top"] - r["bottom"] < 26 and w["x1"] > r["x0"] - 4 and w["x0"] < r["x1"] + 4)
+                        if re.search(r"masterpiece|representative|contractor", under, re.I): t = ""
+                        elif re.match(r"(customer|homeowner)?\s*signature$", under, re.I): t = "signature"
+                        elif re.match(r"date$", under, re.I): t = "date"
+                        y = H - r["top"]
+                    if not t: continue
+                    line = H - y
+                    above = [c["bottom"] for c in P.chars if c["bottom"] < line - 3 and c["x1"] > r["x0"] and c["x0"] < r["x1"] and c["text"].strip() and c["text"] != "_"]
+                    found.append({"type": t, "page": pi, "x0": round(r["x0"], 2), "x1": round(r["x1"], 2), "y": round(y, 2), "top": round(y + 12, 2),
+                                  "room": round(min(60, line - max(above)) if above else 40, 2), "_line": line})
+                found.sort(key=lambda f: (f["_line"], f["x0"]))
+                # the words, a paragraph at a time, with each initial after the part it belongs to
+                lines = []
+                for w in sorted(ws, key=lambda w: (w["top"], w["x0"])):
+                    if lines and abs(lines[-1]["bottom"] - w["bottom"]) < 4: lines[-1]["w"].append(w)
+                    else: lines.append({"bottom": w["bottom"], "top": w["top"], "x0": w["x0"], "w": [w]})
+                stops = [f["_line"] for f in found]
+                para, last = [], None
+                def close():
+                    if para: out["text"].append({"page": pi, "say": re.sub(r"\s+([.,;:])", r"\1", " ".join(para))}); del para[:]
+                n = 0
+                for ln in lines:
+                    while n < len(found) and found[n]["_line"] < ln["bottom"] - 4:
+                        close(); out["text"].append({"page": pi, "field": len(out["fields"]) + n}); n += 1
+                    if any(abs(st - ln["bottom"]) < 6 for st in stops) or any(2 < ln["top"] - st < 26 for st, f in zip(stops, found) if f["type"] != "initial"): continue   # the line itself, and the label under it
+                    words = " ".join(w["text"] for w in sorted(ln["w"], key=lambda w: w["x0"]))
+                    if re.match(r"^\d+\s*\.", words) or (last is not None and ln["top"] - last > 8): close()
+                    para.append(words); last = ln["bottom"]
+                close()
+                while n < len(found): out["text"].append({"page": pi, "field": len(out["fields"]) + n}); n += 1
+                for f in found: f.pop("_line"); out["fields"].append(f)
+    except Exception as e:
+        out["error"] = str(e)
+    return json.dumps(out)
+

@@ -1,6 +1,6 @@
 // Offline support: keeps a copy of the program so it opens without internet.
 // A new version (new cache name) replaces the old copy the next time the program is opened online.
-const VERSION = "1.3.2";
+const VERSION = "1.6.0";
 const CACHE = "mpc-paperwork-" + VERSION;
 const FILES = [
  "./",
@@ -31,7 +31,8 @@ const FILES = [
  "icons/icon-192.png",
  "icons/icon-512-maskable.png",
  "icons/icon-512.png",
- "brand/masterpiece-logo.svg"
+ "brand/masterpiece-logo.svg",
+ "brand/masterpiece-logo-full.svg"
 ];
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: "reload" })))).then(() => self.skipWaiting()));
@@ -46,8 +47,9 @@ self.addEventListener("fetch", (e) => {
   if (url.pathname.includes("/timeclock/")) return;   // the time clock has its own offline copy
   const isPage = req.mode === "navigate";
   if (isPage) {   // the page itself: newest when online, saved copy when offline
-    e.respondWith(fetch(req).then((r) => { const c = r.clone(); caches.open(CACHE).then((k) => k.put("index.html", c)); return r; })
-      .catch(() => caches.match("index.html")));
+    const own = url.pathname === new URL("./", self.location).pathname || url.pathname === new URL("index.html", self.location).pathname;   // not the signing page or the test copy
+    e.respondWith(fetch(req).then((r) => { if (own && r.ok) { const c = r.clone(); caches.open(CACHE).then((k) => k.put("index.html", c)); } return r; })
+      .catch(() => own ? caches.match("index.html") : Response.error()));
     return;
   }
   // a file asked for by a newer version of the program than this saved copy: straight from the site
