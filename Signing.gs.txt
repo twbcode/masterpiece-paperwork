@@ -17,7 +17,7 @@
  * then Deploy > New deployment > Web app (Execute as: Me, Who has access: Anyone). The log from
  * setup() shows the signing key to put in the paperwork program's Settings with the web app URL.
  */
-var VERSION = 3;          // 2: papers that go with the contract (the program checks this before it sends any). 3: faster, ways to pay
+var VERSION = 4;          // 2: papers that go with the contract (the program checks this before it sends any). 3: faster, ways to pay. 4: the office copy comes from no-reply
 var CONFIG = {
   company: "Masterpiece Construction Experts",
   phone: "208-288-1784",
@@ -105,6 +105,10 @@ var P = {
   sendMail: function (m) {
     var o = { to: m.to, subject: m.subject, htmlBody: m.html, body: m.text, name: CONFIG.company, replyTo: P.me() || undefined };
     if (m.attach) o.attachments = [Utilities.newBlob(toSigned(m.attach.bytes), "application/pdf", m.attach.name)];
+    // What goes to the office itself comes from the company's no-reply address: an email from mpce@ to mpce@ sits in Sent and
+    // in the Inbox, and some mail programs then show it twice. (A Google account without a company domain can't do that.)
+    if (m.office) { var n = { to: o.to, subject: o.subject, htmlBody: o.htmlBody, body: o.body, name: CONFIG.company + " e-signatures", noReply: true }; if (o.attachments) n.attachments = o.attachments;
+      try { MailApp.sendEmail(n); return; } catch (e) { console.warn("no-reply isn't possible here", e); } }
     MailApp.sendEmail(o);
   },
   decode: function (bytes) { return Utilities.newBlob(toSigned(bytes)).getDataAsString("UTF-8"); },
@@ -402,7 +406,7 @@ function sign(env, req) {
 function decline(env, req) {
   if (env.status !== "viewed" && env.status !== "sent") return { ok: false, error: "This contract can't be declined now (" + env.status + ")." };
   env.status = "declined"; event(env, "declined", req, { reason: String(req.reason || "").slice(0, 1000) }); save(env);
-  P.sendMail({ to: env.office_email, subject: pre(env) + env.customer_name + " declined to sign: " + env.doc_name,
+  P.sendMail({ to: env.office_email, office: true, subject: pre(env) + env.customer_name + " declined to sign: " + env.doc_name,
     html: preHtml(env) + "<p>" + esc(env.customer_name) + " (" + esc(env.customer_email) + ") declined to sign <b>" + esc(env.doc_name) + "</b>.</p>" + (req.reason ? "<p>Their reason: " + esc(req.reason) + "</p>" : ""),
     text: env.customer_name + " declined to sign " + env.doc_name + ". " + (req.reason ? "Reason: " + req.reason : "") });
   return { ok: true };
@@ -455,9 +459,9 @@ function emailCopies(id) {
     html: preHtml(env) + "<p>Hi " + esc(first(env.customer_name)) + ",</p><p>Thank you. Your signed copy of <b>" + esc(env.doc_name) + "</b>" + (withIt.length ? ", with the " + esc(listOf(withIt)) + "," : "") + " is attached. Please keep it for your records.</p>" + payHtml(pay) +
       "<p>Questions? Reply to this email or call " + CONFIG.phone + ".</p><p>" + CONFIG.company + "</p>",
     text: preText(env) + "Your signed copy of " + env.doc_name + (withIt.length ? ", with the " + listOf(withIt) + "," : "") + " is attached.\n\n" + payText(pay) + "Questions? Reply to this email or call " + CONFIG.phone + "." });
-  once(env.office_email, { subject: pre(env) + "Signed: " + env.doc_name + " (" + env.customer_name + ")",
-    html: preHtml(env) + "<p><b>" + esc(env.customer_name) + "</b> signed <b>" + esc(env.doc_name) + "</b>. The signed copy is attached, and the paperwork program will save it to the job.</p>" + answers.map(function (a) { return "<p><b>" + esc(a) + "</b></p>"; }).join(""),
-    text: preText(env) + env.customer_name + " signed " + env.doc_name + "." + answers.map(function (a) { return "\n\n" + a; }).join("") });
+  once(env.office_email, { office: true, subject: pre(env) + "Signed: " + env.doc_name + " (" + env.customer_name + ")",
+    html: preHtml(env) + "<p><b>" + esc(env.customer_name) + "</b> (" + esc(env.customer_email) + ") signed <b>" + esc(env.doc_name) + "</b>. The signed copy is attached, and the paperwork program will save it to the job.</p>" + answers.map(function (a) { return "<p><b>" + esc(a) + "</b></p>"; }).join(""),
+    text: preText(env) + env.customer_name + " (" + env.customer_email + ") signed " + env.doc_name + "." + answers.map(function (a) { return "\n\n" + a; }).join("") });
   locked(id, function (now) { event(now, "copies_emailed", null, { to: todo.sent }); save(now); });
   p.deleteProperty(k);
 }
